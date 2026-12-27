@@ -2,89 +2,141 @@ name: Windows release
 
 on:
   push:
-    tags:
-      - 'v*.*.*'
-    # An existing tag can also be published by recording it on main.
-    # GitHub only applies path filters to branch pushes.
     branches: [main]
-    paths: ['.github/release-version']
+    tags: ['v*.*.*']
+    paths:
+      - '.github/workflows/release.yml'
+      - '.github/Check-Release.ps1'
+      - '.github/signpath/**'
+      - 'Build*.ps1'
+      - 'src/**'
+      - 'tests/**'
+      - 'LICENSE'
   workflow_dispatch:
-    inputs:
-      version:
-        description: Existing version tag (vX.Y.Z)
-        type: string
-        required: true
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: musicbar-windows-release
+  group: musicbar-windows-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  release:
+  build:
     runs-on: windows-2025
     timeout-minutes: 10
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
-      - name: Read version request on main
-        if: github.event_name == 'push' && github.ref_type == 'branch'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: false
-
-      - name: Identify release tag
-        id: version
-        shell: pwsh
-        env:
-          REQUESTED_TAG: ${{ inputs.version }}
-        run: |
-          $tag = if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') {
-            $env:REQUESTED_TAG
-          } elseif ($env:GITHUB_REF_TYPE -eq 'tag') {
-            $env:GITHUB_REF_NAME
-          } else {
-            (Get-Content .github/release-version -Raw).Trim()
-          }
-          if ($tag -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Expected a version tag vX.Y.Z' }
-          "tag=$tag" >> $env:GITHUB_OUTPUT
-
-      - name: Check out the tagged source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: refs/tags/${{ steps.version.outputs.tag }}
           persist-credentials: false
 
       - name: Build both Windows x64 apps
         shell: pwsh
         run: |
-          .\Build.ps1
-          .\BuildDock.ps1
+          New-Item -ItemType Directory unsigned | Out-Null
+          .\Build.ps1 -Destination .\unsigned\MusicBar.exe
+          .\BuildDock.ps1 -Destination .\unsigned\MusicBar-Dock.exe
 
       - name: Run offline USB tests
         shell: pwsh
         run: .\tests\Run.ps1
 
-      - name: Check executables and create SHA-256 manifest
+      - name: Validate release pair and tag
+        id: check
         shell: pwsh
         run: |
+          $version = (Get-Item .\unsigned\MusicBar.exe).VersionInfo.ProductVersion
+          .\.github\Check-Release.ps1 -Directory unsigned -Version $version
+          $tag = 'v' + ([version]$version).ToString(3)
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cne $tag) {
+            throw "Version $version requires tag $tag"
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Upload the unsigned pair for SignPath
+        if: github.ref_type == 'tag'
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-${{ github.run_attempt }}
+          path: unsigned/*.exe
+          if-no-files-found: error
+          retention-days: 2
+
+  sign:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 75
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - name: Request signing and wait for manual approval in SignPath
+        uses: SignPath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+          github-artifact-id: ${{ needs.build.outputs.artifact-id }}
+          parameters: |
+            version: ${{ toJSON(needs.build.outputs.version) }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed
+
+      - name: Pass signed files to the release job
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-${{ github.run_attempt }}
+          path: signed/
+          if-no-files-found: error
+          retention-days: 2
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [build, sign]
+    runs-on: windows-2025
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.sign.outputs.artifact-id }}
+          merge-multiple: true
+          path: signed
+
+      - name: Verify both Authenticode signatures and create final checksums
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          .\.github\Check-Release.ps1 -Directory signed -Version $env:RELEASE_VERSION -RequireSignature
           $checksums = foreach ($name in 'MusicBar.exe', 'MusicBar-Dock.exe') {
-            $file = Get-Item -LiteralPath $name
-            $assembly = [Reflection.AssemblyName]::GetAssemblyName($file.FullName)
-            if ($assembly.Name -ne $file.BaseName) { throw "Unexpected assembly in $name" }
-            $data = [IO.File]::ReadAllBytes($file.FullName)
-            $offset = [BitConverter]::ToInt32($data, 0x3c)
-            if ([BitConverter]::ToUInt16($data, $offset + 4) -ne 0x8664) { throw "$name is not x64" }
-            $hash = (Get-FileHash -LiteralPath $name -Algorithm SHA256).Hash.ToLowerInvariant()
+            $hash = (Get-FileHash -LiteralPath "signed\$name" -Algorithm SHA256).Hash.ToLowerInvariant()
             "$hash  $name"
           }
           $checksums | Set-Content -LiteralPath SHA256SUMS.txt -Encoding ascii
           $checksums
 
-      - name: Publish executables and checksums to GitHub Releases
+      - name: Publish the verified pair to GitHub Releases
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ steps.version.outputs.tag }}
         run: |
-          gh release create "$env:RELEASE_TAG" MusicBar.exe MusicBar-Dock.exe SHA256SUMS.txt --repo "$env:GITHUB_REPOSITORY" --verify-tag --latest --title "MusicBar $env:RELEASE_TAG · Windows x64" --notes-file .github/release-notes.md
+          gh release create "$env:GITHUB_REF_NAME" signed/MusicBar.exe signed/MusicBar-Dock.exe SHA256SUMS.txt --repo "$env:GITHUB_REPOSITORY" --verify-tag --latest --title "MusicBar $env:GITHUB_REF_NAME · Windows x64" --notes-file .github/release-notes.md

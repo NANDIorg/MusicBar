@@ -9,4 +9,6 @@
 
 Для управления музыкой понадобится настольная Яндекс Музыка. В Dock можно сразу нажать **«Посмотреть на ПК»**. Для подключения телефона понадобятся Android SDK Platform-Tools и отладка по USB. [Инструкция по подключению](https://github.com/NANDIorg/MusicBar#usb).
 
-Файлы без цифровой подписи. Контрольные суммы обоих EXE находятся в **SHA256SUMS.txt**.
+Оба файла подписаны. В свойствах каждого EXE на вкладке **«Цифровые подписи»** проверьте издателя **SignPath Foundation** и действительность подписи. Контрольные суммы подписанных EXE находятся в **SHA256SUMS.txt**.
+
+[Code signing policy](https://github.com/NANDIorg/MusicBar/blob/main/CODE_SIGNING.md) · [Лицензия MIT](https://github.com/NANDIorg/MusicBar/blob/main/LICENSE)

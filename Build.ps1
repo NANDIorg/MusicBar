@@ -12,7 +12,7 @@ $refs = @(
 )
 Push-Location -LiteralPath (Join-Path $PSScriptRoot 'src')
 try {
-    & "$fw\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /win32manifest:app.manifest /win32icon:MusicBar.ico /resource:Bar.xaml,Bar.xaml "/out:$Destination" @refs MusicBar.cs MediaBridge.cs AudioMixer.cs Placement.cs LikeBridge.cs
+    & "$fw\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /win32manifest:app.manifest /win32icon:MusicBar.ico /resource:Bar.xaml,Bar.xaml /resource:..\LICENSE,MusicBar.LICENSE.txt "/out:$Destination" @refs ProductInfo.cs MusicBar.cs MediaBridge.cs AudioMixer.cs Placement.cs LikeBridge.cs
     if ($LASTEXITCODE -ne 0) { throw 'MusicBar build failed.' }
     Get-Item -LiteralPath $Destination | Select-Object Name,Length
 } finally {

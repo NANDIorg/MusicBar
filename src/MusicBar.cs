@@ -20,7 +20,6 @@ using Box = System.Drawing.Rectangle;
 
 [assembly: AssemblyTitle("MusicBar")]
 [assembly: AssemblyDescription("Мини-плеер для Яндекс Музыки")]
-[assembly: AssemblyVersion("1.1.0.0")]
 [assembly: TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace MusicBar
