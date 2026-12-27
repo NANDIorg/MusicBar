@@ -1,0 +1,52 @@
+name: Windows release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - name: Check out the tagged source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build both Windows x64 apps
+        shell: pwsh
+        run: |
+          .\Build.ps1
+          .\BuildDock.ps1
+
+      - name: Run offline USB tests
+        shell: pwsh
+        run: .\tests\Run.ps1
+
+      - name: Check executables and create SHA-256 manifest
+        shell: pwsh
+        run: |
+          $checksums = foreach ($name in 'MusicBar.exe', 'MusicBar-Dock.exe') {
+            $file = Get-Item -LiteralPath $name
+            $assembly = [Reflection.AssemblyName]::GetAssemblyName($file.FullName)
+            if ($assembly.Name -ne $file.BaseName) { throw "Unexpected assembly in $name" }
+            $data = [IO.File]::ReadAllBytes($file.FullName)
+            $offset = [BitConverter]::ToInt32($data, 0x3c)
+            if ([BitConverter]::ToUInt16($data, $offset + 4) -ne 0x8664) { throw "$name is not x64" }
+            $hash = (Get-FileHash -LiteralPath $name -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $name"
+          }
+          $checksums | Set-Content -LiteralPath SHA256SUMS.txt -Encoding ascii
+          $checksums
+
+      - name: Publish executables and checksums to GitHub Releases
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$env:GITHUB_REF_NAME" MusicBar.exe MusicBar-Dock.exe SHA256SUMS.txt --repo "$env:GITHUB_REPOSITORY" --verify-tag --latest --title "MusicBar $env:GITHUB_REF_NAME · Windows x64" --notes-file .github/release-notes.md
