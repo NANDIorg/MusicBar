@@ -22,6 +22,11 @@ namespace MusicBar
         private readonly MediaBridge media = new MediaBridge();
         private readonly LikeBridge likes = new LikeBridge();
         private readonly object commandLock = new object(), stateLock = new object();
+        private readonly object layoutLock = new object();
+        private readonly string layoutFile;
+        // CPU, GPU, temperature, RAM, VRAM, player, cover, controls, like, volume, clock.
+        internal const int AllWidgets = 2047;
+        private volatile int layout = AllWidgets;
         private readonly Queue<object> samples = new Queue<object>();
         private readonly AutoResetEvent update = new AutoResetEvent(false);
         private readonly byte[] page;
@@ -37,10 +42,27 @@ namespace MusicBar
         internal string Key {get; private set;}
         internal string Url { get {return "http://127.0.0.1:" + Port + "/#" + Key;} }
         internal string Music {get{return music;}}
+        internal int Layout {get{return layout;}}
         internal bool HasClient {get{return lastClient != 0 && unchecked((uint)(Environment.TickCount - lastClient)) < 4500;}}
 
-        internal DockServer()
+        internal DockServer(string layoutDirectory = null, bool sample = true)
         {
+            if(layoutDirectory == null) {
+                string root=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                if(root.Length>0) layoutDirectory=Path.Combine(root,"MusicBar");
+            }
+            if(!String.IsNullOrEmpty(layoutDirectory)) {
+                layoutFile=Path.Combine(layoutDirectory,"dock-layout.txt");
+                try {
+                    int saved;
+                    var file=new FileInfo(layoutFile);
+                    if(file.Exists && file.Length<=16 && ParseLayout(File.ReadAllText(layoutFile).Trim(),out saved))
+                        layout=saved;
+                }
+                catch(IOException) {}
+                catch(UnauthorizedAccessException) {}
+                catch(System.Security.SecurityException) {}
+            }
             using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Dock.html"))
             using (var copy = new MemoryStream()) { stream.CopyTo(copy); page = copy.ToArray(); }
             var raw = new byte[24];
@@ -50,16 +72,61 @@ namespace MusicBar
             listener.Start(10);
             Port = ((IPEndPoint)listener.LocalEndpoint).Port;
             Background(Accept);
-            Background(MetricsLoop);
-            Background(MusicLoop);
+            if(sample) {
+                Background(MetricsLoop);
+                Background(MusicLoop);
+            }
         }
 
         private static void Background(ThreadStart run) { new Thread(run){ IsBackground=true }.Start(); }
         public void Dispose()
         {
-            closed = true;
+            lock(layoutLock) closed = true;
             listener.Stop();
             update.Set();
+        }
+
+        private static bool ValidLayout(int mask)
+        {
+            // At least one metric or the player must remain visible.
+            return mask>=0 && mask<=AllWidgets && (mask & 63)!=0;
+        }
+
+        private static bool ParseLayout(string text, out int mask)
+        {
+            mask=0;
+            if(text.Length>4) return false;
+            foreach(char digit in text) {
+                if(digit<'0' || digit>'9') return false;
+                mask=mask*10+(digit-'0');
+            }
+            return ValidLayout(mask);
+        }
+
+        internal bool SetLayout(int mask)
+        {
+            if(!ValidLayout(mask) || layoutFile==null) return false;
+            lock(layoutLock)
+            {
+                if(closed) return false;
+                // Commit to disk first so the desktop and phone always see a saved value.
+                string directory=Path.GetDirectoryName(layoutFile);
+                string temp=Path.Combine(directory,Path.GetRandomFileName());
+                try {
+                    Directory.CreateDirectory(directory);
+                    try {
+                        File.WriteAllText(temp,mask.ToString(CultureInfo.InvariantCulture),Encoding.ASCII);
+                        if(File.Exists(layoutFile)) File.Replace(temp,layoutFile,null);
+                        else File.Move(temp,layoutFile);
+                    }
+                    finally { if(File.Exists(temp)) File.Delete(temp); }
+                    layout=mask;
+                    return true;
+                }
+                catch(IOException) {return false;}
+                catch(UnauthorizedAccessException) {return false;}
+                catch(System.Security.SecurityException) {return false;}
+            }
         }
 
         private void MetricsLoop()
@@ -119,7 +186,7 @@ namespace MusicBar
             lock(stateLock)
             {
                 var s=current;
-                snapshot=new { points=samples.ToArray(), title=s.Title, artist=s.Artist, available=s.Available,
+                snapshot=new { layout=Layout, points=samples.ToArray(), title=s.Title, artist=s.Artist, available=s.Available,
                     playing=s.Playing, prev=s.CanPrevious, next=s.CanNext, toggle=s.CanToggle,
                     track=version, art=s.Cover==null ? 0 : artwork, liked=liked, volume=volume };
             }
@@ -243,6 +310,11 @@ namespace MusicBar
                     lastClient=Environment.TickCount;
                     if(first)update.Set();
                     Reply(stream,"200 OK","application/json; charset=utf-8",Snapshot());return;
+                }
+                if(req[0]=="POST" && path.StartsWith("/layout/",StringComparison.Ordinal)){
+                    int mask;
+                    if(!ParseLayout(path.Substring(8),out mask)) {Reply(stream,"400 Bad Request");return;}
+                    Reply(stream,SetLayout(mask)?"204 No Content":"500 Internal Server Error");return;
                 }
                 if(req[0]=="GET" && path=="/cover"){
                     byte[] image; lock(stateLock) image=current.Cover;

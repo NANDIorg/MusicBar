@@ -40,9 +40,14 @@ jobs:
           .\Build.ps1 -Destination .\unsigned\MusicBar.exe
           .\BuildDock.ps1 -Destination .\unsigned\MusicBar-Dock.exe
 
-      - name: Run offline USB tests
+      - name: Test USB selection, taskbar positioning and Dock preferences
         shell: pwsh
-        run: .\tests\Run.ps1
+        run: |
+          .\tests\Run.ps1
+          node tests/DockLayout.cjs
+          if ($LASTEXITCODE) { throw 'Dashboard tests failed' }
+          .\BuildDock.ps1 -Test
+          .\DockCheck.exe --layout-only
 
       - name: Validate release pair and tag
         id: check

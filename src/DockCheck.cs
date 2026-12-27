@@ -20,7 +20,10 @@ namespace MusicBar {
         var req=(HttpWebRequest)WebRequest.Create(u);
         req.Proxy=null;
         if(includeKey)req.Headers.Add("X-Dock-Key",server.Key);
-        if(post){req.Method="POST"; req.ContentLength=0;req.Headers.Add("X-Dock-Track","-1");}
+        if(post){
+            req.Method="POST"; req.ContentLength=0;
+            if(path.StartsWith("/cmd/"))req.Headers.Add("X-Dock-Track","-1");
+        }
         req.Timeout=5000;
         HttpWebResponse resp;
         try {resp=(HttpWebResponse)req.GetResponse();}catch(WebException e){resp=(HttpWebResponse)e.Response;if(resp==null)throw;}
@@ -28,6 +31,76 @@ namespace MusicBar {
             Check((int)resp.StatusCode==code,path+" "+(int)resp.StatusCode);
             using (var buffer=new MemoryStream()){resp.GetResponseStream().CopyTo(buffer);return buffer.ToArray();}
         }
+    }
+    static int ReadLayout(DockServer server) {
+        string json=Encoding.UTF8.GetString(Get(server,"/state"));
+        return (int)new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(json)["layout"];
+    }
+    static void LayoutCheck(string directory) {
+        string file=Path.Combine(directory,"dock-layout.txt");
+        using(var server=new DockServer(directory,sample:false)) {
+            Check(ReadLayout(server)==2047 && !File.Exists(file),"default dashboard needs no settings file");
+            Get(server,"/layout/1",false,403,true);
+            Get(server,"/layout/1",true,404);
+            foreach(string value in new[]{"","0","64","1024","2048","-1","1.5","other"})
+                Get(server,"/layout/"+value,true,400,true);
+            Check(!server.SetLayout(0) && !server.SetLayout(2049) && !server.SetLayout(1984) &&
+                server.Layout==2047 && !File.Exists(file),"invalid layouts change nothing");
+            Get(server,"/layout/4",true,204,true);
+            Check(server.Layout==4 && File.ReadAllText(file)=="4","temperature alone, posted without a track");
+            Check(server.SetLayout(32) && ReadLayout(server)==32,"desktop change visible to phone");
+            using(File.Open(file,FileMode.Open,FileAccess.Read,FileShare.None)) {
+                Get(server,"/layout/3",true,500,true);
+                Check(server.Layout==32,"write failure keeps current layout");
+            }
+            Check(File.ReadAllText(file)=="32" && Directory.GetFiles(directory).Length==1,
+                "write failure leaves only the original file");
+        }
+        using(var server=new DockServer(directory,sample:false)) {
+            Check(ReadLayout(server)==32,"layout survives restart");
+            bool saved=false;
+            var other=new Thread(new ThreadStart(delegate {saved=server.SetLayout(1);}));
+            other.Start();
+            Get(server,"/layout/2",true,204,true);
+            other.Join();
+            Check(saved && (server.Layout==1 || server.Layout==2) && File.ReadAllText(file)==server.Layout.ToString(),
+                "concurrent phone and desktop writes agree with disk");
+        }
+        File.WriteAllText(file,"broken");
+        using(var server=new DockServer(directory,sample:false)) {
+            Check(server.Layout==2047 && server.SetLayout(2047) && File.ReadAllText(file)=="2047",
+                "corrupt layout falls back to all widgets and can be repaired");
+        }
+    }
+    static void EditorCheck(Window w, DockServer server) {
+        new LayoutEditor(w,server);
+        Action<string> click=name=>((Button)w.FindName(name)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var save=(Button)w.FindName("SaveLayout");
+        var page=(Grid)w.FindName("LayoutPage");
+        var boxes=((Panel)w.FindName("MusicOptions")).Children;
+        var metrics=((Panel)w.FindName("MetricsOptions")).Children;
+        click("Customize");
+        Check(page.Visibility==Visibility.Visible && boxes.Count==5 && metrics.Count==6,"eleven display switches");
+        Render(w,"dock-settings.png");
+        click("ShowMusic");
+        Check(((CheckBox)boxes[1]).IsEnabled && ((CheckBox)metrics[0]).IsChecked==false,"music only");
+        var player=(CheckBox)boxes[0];
+        player.IsChecked=false;
+        player.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+        Check(!save.IsEnabled && !((CheckBox)boxes[1]).IsEnabled,"empty dashboard disabled");
+        click("CancelLayout");
+        Check(page.Visibility==Visibility.Collapsed && server.Layout==2047,"cancel discards draft");
+        click("Customize");
+        click("ShowMetrics");
+        click("SaveLayout");
+        Check(ReadLayout(server)==1055,"desktop preset reaches connected browser");
+        Get(server,"/layout/4",true,204,true);
+        click("Customize");
+        Check(((CheckBox)metrics[2]).IsChecked==true && ((CheckBox)metrics[1]).IsChecked==false &&
+            player.IsChecked==false,"desktop editor reads phone selection");
+        click("ShowAll");
+        click("SaveLayout");
+        Check(server.Layout==DockServer.AllWidgets,"display defaults restored");
     }
     static void Render(Window w, string filename) {
         var g=(FrameworkElement)w.Content;
@@ -94,11 +167,15 @@ namespace MusicBar {
         } finally {usb.StopWatch();}
     }
     [STAThread] public static int Main(string[] args){
+      string directory=Path.GetFullPath(Path.Combine("test-profile","layout-"+Guid.NewGuid().ToString("N")));
       try{
+        LayoutCheck(directory);
+        if(Array.IndexOf(args,"--layout-only")>=0)return 0;
         var app=new Application();
         var w=DockApp.CreateWindow();
         PickerCheck(w,Array.IndexOf(args,"--usb")>=0);
-        using(var server=new DockServer()){
+        using(var server=new DockServer(directory)){
+            EditorCheck(w,server);
             Check(server.Key.Length==48 && server.Port>0,"local session");
             string page=Encoding.UTF8.GetString(Get(server,"/",false));
             Check(!page.Contains(server.Key)&&page.Contains("MusicBar"),"page loaded without key");
@@ -149,6 +226,14 @@ namespace MusicBar {
         }
         Console.WriteLine("OK stopped");return 0;
       }catch(Exception e){Console.WriteLine(e);return 1;}
+      finally {
+        try {
+            if(Directory.Exists(directory)) {
+                File.Delete(Path.Combine(directory,"dock-layout.txt"));
+                Directory.Delete(directory);
+            }
+        } catch(IOException) {} catch(UnauthorizedAccessException) {}
+      }
     }
  }
 }

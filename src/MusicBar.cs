@@ -71,7 +71,6 @@ namespace MusicBar
         private readonly DispatcherTimer timer;
         private readonly ContextMenu menu = new ContextMenu();
         private IntPtr handle;
-        private Box lastArea;
         private byte[] lastArt;
         private int volume = -1, resumeVolume = 40, volumeVersion, pendingLevel = -1;
         private int ticks, clickVersion;
@@ -140,6 +139,9 @@ namespace MusicBar
             BuildMenu();
             timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(500) };
             timer.Tick += delegate { Tick(); };
+            // Explorer may push a topmost window back into the work area when
+            // its taskbar menu opens. Recheck immediately, even between ticks.
+            Window.LocationChanged += delegate { if (Window.IsVisible && !quitting) Move(); };
             Window.Closing += delegate { quitting = true; ++likeVersion; timer.Stop(); };
             Window.Closed += delegate { Application.Current.Shutdown(); };
             ApplyTheme(SystemDark());
@@ -189,17 +191,17 @@ namespace MusicBar
                 if (area.IsEmpty)
                 {
                     if (Window.IsVisible) Window.Hide();
-                    lastArea = Box.Empty;
                     return;
                 }
                 bool show = !Window.IsVisible;
-                if (show || area != lastArea)
+                if (show)
                 {
                     Position(area);
-                    if (show) Window.Show();
-                    Position(area);
-                    lastArea = area;
+                    Window.Show();
                 }
+                // The target may be unchanged even after Windows moved us.
+                // A context menu can also make WindowFromPoint inconclusive.
+                if (show || !Placement.IsAt(handle, area)) Position(area);
                 else if (!menu.IsOpen)
                 {
                     // Explorer can reclaim the top position after the user clicks the taskbar.
@@ -208,13 +210,15 @@ namespace MusicBar
                         Position(area);
                 }
             }
-            catch (Exception) { lastArea = Box.Empty; }
+            catch (Exception) { /* Retry after Explorer or the display layout changes. */ }
             finally { moving = false; }
         }
 
         private void Position(Box area)
         {
-            SetWindowPos(handle, (IntPtr)(-1), area.Left, area.Top, area.Width, area.Height, 0x10 | 0x200);
+            // Keep our own context menu above the widget while correcting a move.
+            SetWindowPos(handle, (IntPtr)(-1), area.Left, area.Top, area.Width, area.Height,
+                0x10 | 0x200 | (menu.IsOpen ? 0x4 : 0));
         }
 
         private async void Poll()

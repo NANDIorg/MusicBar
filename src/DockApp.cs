@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Markup;
+using System.Windows.Media;
 using System.Windows.Threading;
 [assembly: AssemblyTitle("MusicBar Dock")]
 [assembly: AssemblyDescription("Панель мониторинга и музыки для Android по USB")]
@@ -118,6 +119,90 @@ namespace MusicBar
         }
     }
 
+    internal sealed class LayoutEditor
+    {
+        private readonly Window host;
+        private readonly DockServer server;
+        private readonly FrameworkElement devices, page;
+        private readonly TextBlock hint;
+        private readonly Button open, save;
+        private readonly CheckBox[] switches;
+        private readonly Button[] presets;
+        private int draft;
+
+        internal LayoutEditor(Window host, DockServer server)
+        {
+            this.host=host;
+            this.server=server;
+            devices=(FrameworkElement)host.FindName("DevicesPage");
+            page=(FrameworkElement)host.FindName("LayoutPage");
+            hint=(TextBlock)host.FindName("LayoutHint");
+            open=(Button)host.FindName("Customize");
+            save=(Button)host.FindName("SaveLayout");
+            presets=((Panel)host.FindName("Presets")).Children.Cast<Button>().ToArray();
+            switches=new[]{"MetricsOptions","MusicOptions"}.SelectMany(name=>
+                ((Panel)host.FindName(name)).Children.Cast<CheckBox>()).ToArray();
+            foreach(var button in presets)
+                button.Click+=delegate { Edit(Convert.ToInt32(button.Tag)); };
+            foreach(var box in switches)
+                box.Click+=delegate {
+                    int bit=Convert.ToInt32(box.Tag);
+                    Edit(box.IsChecked==true ? draft|bit : draft & ~bit);
+                };
+            open.Click+=delegate {
+                Edit(server.Layout);
+                devices.Visibility=Visibility.Collapsed;
+                host.MinHeight=528;
+                page.Visibility=Visibility.Visible;
+                presets[0].Focus();
+            };
+            ((Button)host.FindName("CancelLayout")).Click+=delegate {Close();};
+            save.Click+=delegate {
+                if(server.SetLayout(draft)) Close();
+                else {
+                    hint.Text="Не удалось сохранить настройки. Проверьте доступ к папке приложения.";
+                    hint.Foreground=Brushes.LightSalmon;
+                }
+            };
+            host.PreviewKeyDown+=(s,e)=>{
+                if(e.Key==System.Windows.Input.Key.Escape && page.Visibility==Visibility.Visible){
+                    e.Handled=true;
+                    Close();
+                }
+            };
+            host.IsVisibleChanged+=delegate {
+                if(!host.IsVisible && page.Visibility==Visibility.Visible) Close();
+            };
+        }
+
+        private void Edit(int mask)
+        {
+            draft=mask;
+            foreach(var box in switches) {
+                int bit=Convert.ToInt32(box.Tag);
+                box.IsChecked=(mask & bit)!=0;
+                box.IsEnabled=bit<64 || bit>512 || (mask & 32)!=0;
+            }
+            foreach(var button in presets) {
+                bool selected=mask==Convert.ToInt32(button.Tag);
+                button.Background=new SolidColorBrush(selected?Color.FromRgb(57,50,33):Color.FromRgb(41,43,52));
+                button.Foreground=new SolidColorBrush(selected?Color.FromRgb(255,207,36):Color.FromRgb(229,231,239));
+            }
+            save.IsEnabled=(mask & 63)!=0;
+            hint.Foreground=save.IsEnabled ? Brushes.LightGray : Brushes.LightSalmon;
+            hint.Text=save.IsEnabled ? "Выбор сохранится для телефона и браузера на этом ПК." :
+                "Оставьте плеер или хотя бы один показатель.";
+        }
+
+        private void Close()
+        {
+            page.Visibility=Visibility.Collapsed;
+            host.MinHeight=0;
+            devices.Visibility=Visibility.Visible;
+            if(host.IsVisible) open.Focus();
+        }
+    }
+
     internal static class DockApp
     {
         internal static Window CreateWindow()
@@ -149,6 +234,7 @@ namespace MusicBar
                     var server=new DockServer();
                     try
                     {
+                        new LayoutEditor(w,server);
                         List<UsbDevice> adbDevices=new List<UsbDevice>();
                         string adbError="";
                         int ticks=0;

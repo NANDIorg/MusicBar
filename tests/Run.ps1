@@ -11,6 +11,11 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Test compilation failed' }
     & (Join-Path $bin 'PickerTests.exe')
     if ($LASTEXITCODE -ne 0) { throw 'Phone picker test failed' }
+    $fw = Split-Path -Parent $compiler
+    & $compiler /nologo /target:exe /platform:x64 /codepage:65001 "/r:$fw\System.Drawing.dll" "/r:$fw\WPF\WindowsBase.dll" "/r:$fw\WPF\UIAutomationClient.dll" "/r:$fw\WPF\UIAutomationTypes.dll" '/out:test-bin\PlacementTests.exe' 'PlacementTests.cs' '..\src\Placement.cs'
+    if ($LASTEXITCODE -ne 0) { throw 'Placement test compilation failed' }
+    & (Join-Path $bin 'PlacementTests.exe')
+    if ($LASTEXITCODE -ne 0) { throw 'Taskbar placement test failed' }
 } finally {
     Pop-Location
 }

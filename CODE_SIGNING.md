@@ -39,4 +39,6 @@ The widget can store its executable path in the current user's Windows startup r
 
 Dock listens on IPv4 loopback on a random port. A local browser or a selected phone using USB debugging and an ADB reverse tunnel can access the dashboard with a per-run key. The browser keeps the key in session storage. The dashboard receives player information, artwork and up to 60 recent performance samples. Dock uses USB device names, serial numbers, connection status and transport IDs locally to select a device. Your browser, Android debugging tools and device may keep their own history or permissions.
 
+When you save a dashboard layout, Dock writes a single number for the selected switches to `%LOCALAPPDATA%\MusicBar\dock-layout.txt`. The setting applies to all dashboards connected to this Windows user’s Dock session. Hiding an item only changes its visibility. The server continues sampling metrics and providing playback state to connected dashboards.
+
 Closing the Dock window leaves the server running. **Exit** from the tray stops the server and attempts to remove the forwarding rule for this session. Close the dashboard tab and revoke USB debugging permissions on the phone if no longer needed.

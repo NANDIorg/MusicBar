@@ -25,11 +25,13 @@ header strong{font-size:1.16em;letter-spacing:-.04em}
 .state:before{content:"";width:7px;height:7px;border-radius:50%;background:#ff9367}
 .on .state:before{background:var(--teal)}
 time{font-size:1.42em;font-weight:600;letter-spacing:-.03em}
-#expand{margin-right:-9px;color:#c5c8d2}
-#expand svg{width:1.35em}
+.actions{gap:.15em;margin-right:-8px;color:#c5c8d2}
+.actions time{margin-right:.28em;color:var(--ink)}
+.actions svg{width:1.35em}
+.actions button:hover{background:#ffffff0b}
 main{min-height:0;display:grid;grid-template-columns:1.15fr 1fr;gap:3vw}
-.data{min-width:0;display:grid;grid-template-rows:1fr 1fr auto;gap:3dvh}
-.graph{display:flex;flex-direction:column;justify-content:space-between;gap:1.1dvh;min-height:0}
+.data{min-width:0;min-height:0;display:flex;flex-direction:column;gap:3dvh;justify-content:center}
+.graph{display:flex;flex-direction:column;flex:1;justify-content:space-between;gap:1.1dvh;min-height:0}
 .row{justify-content:space-between;gap:.5em}
 .row strong{font-size:1.55em;line-height:1;font-weight:600;letter-spacing:-.035em;color:var(--accent)}
 .row strong small{font-size:.69em;margin-left:.15em}
@@ -38,8 +40,10 @@ main{min-height:0;display:grid;grid-template-columns:1.15fr 1fr;gap:3vw}
 #heat{font-size:.95em;font-weight:500;letter-spacing:-.01em;color:var(--muted);margin-right:.8em}
 .field{position:relative;flex:1;min-height:25px;border-bottom:1px solid var(--line);background:linear-gradient(180deg,var(--line),var(--line) 1px,transparent 1px,transparent 50%,var(--line) 50%,var(--line) calc(50% + 1px),transparent calc(50% + 1px))}
 canvas{position:absolute;inset:0;width:100%;height:100%}
-.scale{position:absolute;top:3px;left:2px;color:var(--muted);font-size:max(10px,.72em);font-weight:400}
-.mem{display:grid;grid-template-columns:1fr 1fr;gap:1.4em;padding-bottom:1dvh}
+.scale{position:absolute;top:2px;left:0;padding:1px 3px;border-radius:4px;background:#101116eb;color:var(--muted);font-size:max(10px,.72em);font-weight:400}
+.mem{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:1.4em;padding-bottom:1dvh}
+.memory-only .mem{grid-auto-flow:row;gap:2em;font-size:1.28em}
+.memory-only .rail{height:10px}
 .labels{align-items:baseline;justify-content:space-between;font-size:.88em;color:var(--muted);gap:4px;white-space:nowrap}
 .labels b{color:var(--ink);font-weight:500}
 .rail{height:5px;border-radius:6px;margin-top:.65em;background:#ffffff1a;overflow:hidden}
@@ -73,6 +77,36 @@ input[type=range]::-moz-range-track{height:5px;background:#ffffff30}
 input[type=range]::-moz-range-progress{height:5px;background:white}
 #toast{position:fixed;bottom:1.1em;left:50%;transform:translateX(-50%);background:#fafafa;color:#15151b;box-shadow:0 5px 25px #0009;border-radius:13px;font-size:14px;padding:.8em 1.2em;max-width:90vw;width:max-content;text-align:center;z-index:5;pointer-events:none}
 [hidden]{display:none!important}
+main.single{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+.single .player{width:100%;max-width:820px;justify-self:center;gap:1dvh}
+.single .cover{width:clamp(60px,min(31dvh,26vw),220px)}
+.single #song{font-size:clamp(20px,min(5vw,7.5dvh),44px)}
+.player.sparse{justify-content:center;gap:5dvh}
+.control.solo{justify-content:center}
+#settings{width:min(660px,96vw);max-width:96vw;max-height:96dvh;padding:0;overflow:hidden;border:1px solid #ffffff1f;border-radius:20px;background:#191a21;color:var(--ink);box-shadow:0 12px 64px #0008;font-size:15px}
+#settings::backdrop{background:#05060ac9}
+#layoutForm{display:flex;flex-direction:column;max-height:calc(96dvh - 2px);padding:16px;gap:12px}
+.settingsHead,.settingsFoot,.presets,.settingsGrid label{display:flex;align-items:center}
+.settingsHead,.settingsFoot,.settingsGrid label{justify-content:space-between;gap:8px}
+.settingsHead h2{margin:0;font-size:1.2em;letter-spacing:-.02em}
+.presets{background:#0f1015;padding:3px;border-radius:11px;gap:2px}
+#settings button{font-weight:600;min-height:39px;border-radius:10px;font-size:.92em;padding:0 16px}
+.presets button{color:#c6c8d1}
+#settings .presets button{min-height:32px;padding:0 12px;border-radius:8px}
+.presets button[aria-pressed=true]{color:var(--yellow);background:#35312a}
+.settingsGrid{display:grid;grid-template-columns:1fr 1fr;overflow:auto;overscroll-behavior:contain;gap:12px;scrollbar-width:thin}
+.options{display:flex;flex-direction:column;background:#23252e;border-radius:14px;padding:2px 14px}
+.settingsGrid label{min-height:44px;flex:1;border-top:1px solid var(--line);cursor:pointer}
+.settingsGrid label:first-child{border-top:none}
+.settingsGrid label:has(input:disabled){opacity:.42;cursor:default}
+.settingsGrid input{appearance:none;flex:none;margin:0;width:36px;height:21px;border-radius:12px;background:#545864;padding:3px}
+.settingsGrid input:before{display:block;content:"";width:15px;height:15px;border-radius:50%;background:#fff}
+.settingsGrid input:checked{background:var(--yellow)}
+.settingsGrid input:checked:before{transform:translateX(15px);background:#211c0c}
+.settingsFoot span{margin-right:auto;font-size:.88em;color:var(--muted)}
+.settingsFoot .error{color:#ffb19b}
+#cancel{background:#30323b}
+#save{background:var(--yellow);color:#15151b}
 @media(orientation:portrait),(max-width:614px){
  .wrap{padding:0 5vw 3.5dvh;grid-template-rows:56px 1fr;min-height:554px}
  main{grid-template-columns:1fr;grid-template-rows:1fr 1fr;gap:3vh}
@@ -81,9 +115,44 @@ input[type=range]::-moz-range-progress{height:5px;background:white}
  #song{font-size:1.45em}#toggle{width:clamp(48px,8.5dvh,75px)}
  .control svg{width:2em;height:2em}
 }
+@media(orientation:portrait){
+ .single .player{justify-content:center;gap:clamp(20px,5dvh,50px)}
+ .single .headline{flex-direction:column;text-align:center;gap:3dvh}
+ .single .metadata{width:100%;flex:none}
+ .single .cover{width:min(65vw,37dvh,380px)}
+ .single #song{font-size:clamp(21px,6.1vw,36px)}
+ .single #toggle{width:clamp(54px,10dvh,94px)}
+}
 @media(max-height:327px) and (min-width:615px){
  .wrap{padding-bottom:2vh;grid-template-rows:44px 1fr}
  .data{gap:2vh}.player{padding-block:3vh 1vh}.cover{width:22dvh}
+}
+@media(max-height:430px) and (min-width:550px){
+ #layoutForm{padding:9px 14px;gap:7px}
+ #settings{font-size:14px;border-radius:16px}
+ .settingsGrid label{min-height:clamp(32px,10.4dvh,42px)}
+ #settings button{min-height:36px}
+ #settings .presets button{min-height:29px}
+}
+@media(max-width:549px){
+ .settingsHead{flex-direction:column;align-items:stretch}
+ .presets button{flex:1}
+ #layoutForm{padding:13px}
+ .settingsGrid{grid-template-columns:1fr;gap:8px}
+ .settingsFoot{flex-wrap:wrap}
+ .settingsFoot span{width:100%}
+ .settingsFoot button{flex:1}
+ .settingsGrid label{min-height:43px}
+}
+@media(max-width:475px){
+ .state{font-size:0;margin-left:0}
+ header>div{gap:.5em}
+ .actions{gap:0}
+}
+@media(max-width:360px){
+ .actions time{font-size:1.17em}
+ .mem{gap:.7em}
+ .labels{font-size:.82em}
 }
 </style>
 </head>
@@ -91,34 +160,41 @@ input[type=range]::-moz-range-progress{height:5px;background:white}
 <div class="wrap">
 <header>
  <div><svg class="logo" viewBox="0 0 24 24"><path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-8v6"/></svg><strong>MusicBar</strong><span class="state" id="status">Подключение</span></div>
- <div><time id="clock"></time><button id="expand" aria-label="На весь экран"><svg viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg></button></div>
+ <div class="actions"><time id="clock"></time>
+  <button id="customize" aria-label="Настроить экран" title="Настроить экран" aria-haspopup="dialog"><svg viewBox="0 0 24 24"><path d="M3 6h3m4 0h11M3 12h10m4 0h4M3 18h5m4 0h9"/><circle cx="8" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="10" cy="18" r="2"/></svg></button>
+  <button id="expand" aria-label="На весь экран"><svg viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg></button>
+ </div>
 </header>
-<main>
- <section class="data" aria-label="Нагрузка за последнюю минуту">
-  <div class="graph" style="--accent:var(--teal)">
+<main id="dashboard">
+ <section id="metrics" class="data" aria-label="Нагрузка за последнюю минуту">
+  <div id="cpuPanel" class="graph" style="--accent:var(--teal)">
    <div class="row"><div class="chip"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3M10 10h4v4h-4z"/></svg>Процессор</div><strong><span id="cpu">—</span><small>%</small></strong></div>
    <div class="field"><canvas id="cpug" aria-label="График загрузки процессора"></canvas><span class="scale" id="cpusc"></span></div>
   </div>
-  <div class="graph" style="--accent:var(--blue)">
+  <div id="gpuPanel" class="graph" style="--accent:var(--blue)">
    <div class="row"><div class="chip"><svg viewBox="0 0 24 24"><path d="M2 4v15M2 6h20v11H2m5 3h7"/><circle cx="8" cy="11.5" r="2.5"/><circle cx="16" cy="11.5" r="2.5"/></svg>Видеокарта</div><strong><span id="heat"></span><span id="gpu">—</span><small>%</small></strong></div>
    <div class="field"><canvas id="gpug" aria-label="График загрузки видеокарты"></canvas><span class="scale" id="gpusc"></span></div>
   </div>
-  <div class="mem">
-   <div style="--accent:var(--teal)"><div class="labels"><b>ОЗУ</b><span id="ram">—</span></div><div class="rail"><i id="ramfill"></i></div></div>
-   <div style="--accent:var(--blue)"><div class="labels"><b>VRAM</b><span id="vram">—</span></div><div class="rail"><i id="vramfill"></i></div></div>
+  <div id="tempPanel" class="graph" style="--accent:#ffaf72" hidden>
+   <div class="row"><div class="chip"><svg viewBox="0 0 24 24"><path d="M9 14V5a3 3 0 0 1 6 0v9a5 5 0 1 1-6 0M12 9v9"/></svg>Температура GPU</div><strong><span id="temp">—</span><small>°C</small></strong></div>
+   <div class="field"><canvas id="tempg" aria-label="Температура видеокарты"></canvas><span class="scale" id="tempsc"></span></div>
+  </div>
+  <div class="mem" id="memory">
+   <div id="ramPanel" style="--accent:var(--teal)"><div class="labels"><b>ОЗУ</b><span id="ram">—</span></div><div class="rail"><i id="ramfill"></i></div></div>
+   <div id="vramPanel" style="--accent:var(--blue)"><div class="labels"><b>VRAM</b><span id="vram">—</span></div><div class="rail"><i id="vramfill"></i></div></div>
   </div>
  </section>
- <section class="player" aria-label="Яндекс Музыка">
-  <div class="headline"><div class="cover"><svg viewBox="0 0 24 24"><path d="M5 10v4m4-8v12m4-15v18m4-14v10m4-8v6"/></svg><img id="image" alt="" hidden></div>
+ <section class="player" id="player" aria-label="Яндекс Музыка">
+  <div class="headline"><div class="cover" id="artwork"><svg viewBox="0 0 24 24"><path d="M5 10v4m4-8v12m4-15v18m4-14v10m4-8v6"/></svg><img id="image" alt="" hidden></div>
    <div class="metadata" aria-live="polite"><div id="song">Яндекс Музыка</div><div id="artist">Ожидание плеера</div></div>
   </div>
-  <div class="control">
+  <div class="control" id="buttons">
    <button id="previous" aria-label="Предыдущий трек" disabled><svg viewBox="0 0 24 24"><path d="M5 5h1.6v14H5zM19 5.3 8.5 12 19 18.7Z"/></svg></button>
    <button id="toggle" aria-label="Воспроизвести" disabled><svg viewBox="0 0 24 24"><path id="playIcon" d="M7.5 4.5 19.5 12l-12 7.5z"/></svg></button>
    <button id="next" aria-label="Следующий трек" disabled><svg viewBox="0 0 24 24"><path d="M19 5h-1.6v14H19zM5 5.3 15.5 12 5 18.7Z"/></svg></button>
    <button id="heart" aria-label="Лайк" disabled><svg viewBox="0 0 24 24"><path d="M12 20.7C11 20 2.5 14.4 2.5 8.9 2.5 3.1 8.9 1.9 12 6.1 15.1 1.9 21.5 3.1 21.5 8.9 21.5 14.4 13 20 12 20.7Z"/></svg></button>
   </div>
-  <div class="meter">
+  <div class="meter" id="volume">
    <button id="mute" aria-label="Выключить звук" disabled><svg viewBox="0 0 24 24"><path d="M2 9h4l5-4v14l-5-4H2Z"/><path id="sound" d="M15 8q4 4 0 8m3.3-11q6.7 7 0 14"/></svg></button>
    <input type="range" id="level" min="0" max="100" step="1" value="0" aria-label="Громкость Яндекс Музыки" disabled><output id="pct" for="level">—</output>
    <span id="volumeHint" hidden>Громкость доступна при воспроизведении</span>
@@ -126,6 +202,40 @@ input[type=range]::-moz-range-progress{height:5px;background:white}
  </section>
 </main>
 </div>
+<dialog id="settings" aria-labelledby="settingsTitle">
+ <form id="layoutForm">
+  <div class="settingsHead">
+   <h2 id="settingsTitle">Настроить экран</h2>
+   <div class="presets" role="group" aria-label="Готовые варианты">
+    <button type="button" value="2047">Всё</button>
+    <button type="button" value="2016">Музыка</button>
+    <button type="button" value="1055">Нагрузка</button>
+   </div>
+  </div>
+  <div class="settingsGrid">
+   <div class="options" role="group" aria-label="Показатели и время">
+    <label>Процессор<input type="checkbox" value="1"></label>
+    <label>Видеокарта<input type="checkbox" value="2"></label>
+    <label>Температура GPU<input type="checkbox" value="4"></label>
+    <label>Оперативная память<input type="checkbox" value="8"></label>
+    <label>Видеопамять<input type="checkbox" value="16"></label>
+    <label>Часы<input type="checkbox" value="1024"></label>
+   </div>
+   <div class="options" role="group" aria-label="Музыка">
+    <label>Плеер и трек<input type="checkbox" value="32"></label>
+    <label>Обложка<input type="checkbox" value="64"></label>
+    <label>Кнопки плеера<input type="checkbox" value="128"></label>
+    <label>Лайк<input type="checkbox" value="256"></label>
+    <label>Громкость<input type="checkbox" value="512"></label>
+   </div>
+  </div>
+  <div class="settingsFoot">
+   <span id="layoutHint" role="status"></span>
+   <button id="cancel" type="button">Отмена</button>
+   <button id="save" type="submit">Сохранить</button>
+  </div>
+ </form>
+</dialog>
 <div id="toast" role="status" hidden></div>
 <script>
 const $=id=>document.getElementById(id)
@@ -137,14 +247,86 @@ const print=(v,n=1)=>v==null?'—':Number(v.toFixed(n)).toLocaleString('ru-RU')
 function clock(){$('clock').textContent=new Date().toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'})}
 clock();setInterval(clock,5000)
 function toast(s){clearTimeout(toastID);$('toast').hidden=false;$('toast').textContent=s;toastID=setTimeout(()=>$('toast').hidden=true,2700)}
+// One layout per Windows user. The loopback port changes on each launch.
+const switches=[...document.querySelectorAll('#layoutForm input')]
+const presets=[...document.querySelectorAll('.presets button')]
+const layoutDialog=$('settings')
+let layout=2047,editing=layout,saving=false,layoutRevision=0
+function applyLayout(value){
+ layout=value
+ const has=bit=>!!(value&bit)
+ $('metrics').hidden=!(value&31)
+ $('cpuPanel').hidden=!has(1)
+ $('gpuPanel').hidden=!has(2)
+ $('heat').hidden=!has(4)
+ $('tempPanel').hidden=has(2)||!has(4)
+ $('metrics').classList.toggle('memory-only',!(value&7))
+ $('memory').hidden=!(value&24)
+ $('ramPanel').hidden=!has(8)
+ $('vramPanel').hidden=!has(16)
+ $('player').hidden=!has(32)
+ $('artwork').hidden=!has(64)
+ for(const name of ['previous','toggle','next'])$(name).hidden=!has(128)
+ $('heart').hidden=!has(256)
+ $('buttons').hidden=!(value&384)
+ $('buttons').classList.toggle('solo',!has(128))
+ $('volume').hidden=!has(512)
+ $('player').classList.toggle('sparse',!has(512)||!(value&384))
+ $('clock').hidden=!has(1024)
+ $('dashboard').classList.toggle('single',!has(32)||!(value&31))
+}
+function editLayout(mask,error=''){
+ editing=mask
+ for(const input of switches){
+  const bit=Number(input.value)
+  input.checked=!!(mask&bit)
+  input.disabled=saving||(!(mask&32)&&bit>=64&&bit<=512)
+ }
+ for(const button of presets){
+  button.disabled=saving
+  button.setAttribute('aria-pressed',String(mask===Number(button.value)))
+ }
+ const warning=error||(!(mask&63)?'Оставьте плеер или показатель':'')
+ $('layoutHint').textContent=warning||'Для всех экранов этого ПК'
+ $('layoutHint').classList.toggle('error',!!warning)
+ $('cancel').disabled=saving
+ $('save').disabled=saving||!(mask&63)
+}
+$('customize').onclick=()=>{
+ editLayout(layout)
+ layoutDialog.showModal()
+ document.querySelector('.settingsGrid').scrollTop=0
+}
+for(const input of switches)input.onchange=()=>editLayout(
+ input.checked?editing|Number(input.value):editing&~Number(input.value))
+for(const preset of presets)preset.onclick=()=>editLayout(Number(preset.value))
+$('cancel').onclick=()=>layoutDialog.close()
+layoutDialog.oncancel=e=>{if(saving)e.preventDefault()}
+$('layoutForm').onsubmit=async e=>{
+ e.preventDefault()
+ if(saving||!(editing&63))return
+ const value=editing
+ saving=true;editLayout(value)
+ let error=''
+ try{
+  const r=await fetch('/layout/'+value,{method:'POST',headers,signal:AbortSignal.timeout(3500)})
+  if(!r.ok)throw Error()
+  layoutRevision++
+  applyLayout(value)
+  layoutDialog.close()
+  if(last){meters(last);art((value&32)&&(value&64)?last.art:0)}
+ }catch{error='Не удалось сохранить. Проверьте связь с ПК'}
+ finally{saving=false;editLayout(value,error)}
+}
 function graph(id,points,color){
+ if($(id+'Panel').hidden)return
  const cv=$(id+'g'),ctx=cv.getContext('2d'),d=Math.min(window.devicePixelRatio||1,3)
  const w=cv.clientWidth,h=cv.clientHeight
  if(!w||!h)return
  cv.width=Math.round(w*d);cv.height=Math.round(h*d);ctx.scale(d,d)
  const data=points.slice(-60).map(p=>p[id]),max=Math.max(25,Math.ceil(Math.max(0,...data)/25)*25)
  const span=Math.max(10,data.length)
- $(id+'sc').textContent=max+' %  ·  '+span+' с'
+ $(id+'sc').textContent=max+(id==='temp'?' °C':' %')+'  ·  '+span+' с'
  const gradient=ctx.createLinearGradient(0,0,0,h);gradient.addColorStop(0,color+'59');gradient.addColorStop(1,color+'05')
  let line=[]
  function draw(){
@@ -157,15 +339,17 @@ function graph(id,points,color){
  data.forEach((v,i)=>{if(v==null){draw();return}line.push([2+(span-data.length+i)*(w-6)/(span-1),h-3-(h-6)*v/max])});draw()
 }
 function meters(s){
+ if($('metrics').hidden)return
  const p=s.points.at(-1)||{}
  $('cpu').textContent=print(p.cpu);$('gpu').textContent=print(p.gpu)
  $('heat').textContent=p.temp==null?'':p.temp+' °C'
+ $('temp').textContent=print(p.temp)
  for(const name of ['ram','vram']){
   const v=p[name],total=p[name+'Max'],unit=name==='ram'?1:1024
   $(name).textContent=v!=null&&total?print(v/unit)+' / '+print(total/unit)+' ГБ':'—'
   $(name+'fill').style.width=(v!=null&&total?100*v/total:0)+'%'
  }
- graph('cpu',s.points,'#68e0c3');graph('gpu',s.points,'#8daaff')
+ graph('cpu',s.points,'#68e0c3');graph('gpu',s.points,'#8daaff');graph('temp',s.points,'#ffaf72')
 }
 async function art(id){
  if(id===coverId)return
@@ -174,7 +358,7 @@ async function art(id){
  if(!id)return
  try{
   const r=await fetch('/cover',{headers,signal:AbortSignal.timeout(3200)})
-  if(!r.ok)return
+  if(!r.ok)throw Error()
   const b=await r.blob();if(coverId!==id)return
   coverURL=URL.createObjectURL(b);$('image').src=coverURL;$('image').hidden=false
  }catch{if(coverId===id)coverId=0}
@@ -196,7 +380,8 @@ function controls(){
 }
 function paint(s){
  last=s;online=true;document.body.classList.add('on');$('status').textContent='ПК подключён'
- meters(s);art(s.art)
+ if(Number.isInteger(s.layout)&&s.layout>0&&s.layout<=2047&&(s.layout&63)&&s.layout!==layout)applyLayout(s.layout)
+ meters(s);art((layout&32)&&(layout&64)?s.art:0)
  if($('song').textContent!==s.title)$('song').textContent=s.title||'Яндекс Музыка'
  $('artist').textContent=s.artist||(s.available?'На компьютере':'Откройте плеер на ПК')
  $('toggle').ariaLabel=s.playing?'Пауза':'Воспроизвести'
@@ -209,10 +394,12 @@ function paint(s){
 async function poll(){
  if(polling||document.hidden)return
  polling=true
+ const revision=layoutRevision
  try{
   const r=await fetch('/state',{headers,signal:AbortSignal.timeout(2600)})
   if(!r.ok)throw Error()
-  paint(await r.json())
+  const snapshot=await r.json()
+  if(revision===layoutRevision)paint(snapshot)
  }catch{
   online=false;document.body.classList.remove('on');$('status').textContent='Нет связи с ПК';controls()
  }finally{polling=false}

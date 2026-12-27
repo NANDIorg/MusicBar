@@ -6,7 +6,7 @@ using System.Windows.Automation;
 
 namespace MusicBar
 {
-    // Called on one background MTA thread. Coordinates are physical screen pixels.
+    // GetBounds runs on one worker at a time. Coordinates are physical screen pixels.
     internal static class Placement
     {
         [StructLayout(LayoutKind.Sequential)]
@@ -73,21 +73,53 @@ namespace MusicBar
                    cls != "Shell_SecondaryTrayWnd" && !IsCloaked(fg);
         }
 
-        private static IntPtr cachedBar;
-        private static Rectangle cachedArea;
-        private static int cachedTick;
-        private static bool cachedFree;
+        internal static bool IsAt(IntPtr window, Rectangle target)
+        {
+            Rect actual;
+            return GetWindowRect(window, out actual) && actual.Left == target.Left &&
+                actual.Top == target.Top && actual.Right == target.Right && actual.Bottom == target.Bottom;
+        }
+
+        private static readonly SlotCache slots = new SlotCache();
+
+        // A missing UIA tree during a shell menu transition is not evidence
+        // of a collision. Keep only a recently verified slot on the same bar,
+        // retrying each tick. A real overlapping button always wins immediately.
+        internal sealed class SlotCache
+        {
+            private IntPtr cachedBar;
+            private Rectangle cachedArea;
+            private int cachedTick;
+            private bool cachedFree;
+
+            internal bool IsFree(IntPtr bar, Rectangle area, int now, Func<IntPtr, Rectangle, bool?> read)
+            {
+                bool sameSlot = bar == cachedBar && area == cachedArea;
+                uint age = unchecked((uint)(now - cachedTick));
+                if (sameSlot && age < 1500) return cachedFree;
+
+                bool? free = read(bar, area);
+                if (!free.HasValue && sameSlot && cachedFree && age < 3000) return true;
+                cachedBar = bar;
+                cachedArea = area;
+                cachedTick = now;
+                cachedFree = free == true;
+                return cachedFree;
+            }
+        }
+
+        internal static bool OnTaskbarRow(Rectangle area, double top, double bottom)
+        {
+            // Popup bounds may graze the taskbar without being taskbar buttons.
+            double middle = (top + bottom) / 2;
+            return middle >= area.Top && middle < area.Bottom;
+        }
 
         // On Windows 11 the legacy MSTaskSwWClass rect can end before the last
         // pinned app. Read the actual buttons in one cached UI Automation query.
-        private static bool SpaceFree(IntPtr bar, Rectangle area)
+        private static bool? SpaceFree(IntPtr bar, Rectangle area)
         {
-            int now = Environment.TickCount;
-            if (bar == cachedBar && area == cachedArea &&
-                unchecked((uint)(now - cachedTick)) < 1500) return cachedFree;
-
             bool foundButton = false;
-            bool blocked = false;
             try
             {
                 AutomationElement root = AutomationElement.FromHandle(bar);
@@ -107,25 +139,16 @@ namespace MusicBar
                     if (b.Cached.IsOffscreen) continue;
                     var rect = b.Cached.BoundingRectangle;
                     if (rect.IsEmpty || rect.Width < 1 || rect.Height < 1 ||
-                        rect.Bottom <= area.Top || rect.Top >= area.Bottom) continue;
+                        !OnTaskbarRow(area, rect.Top, rect.Bottom)) continue;
                     if (rect.Right <= area.Left) foundButton = true;
-                    if (rect.Right > area.Left && rect.Left < area.Right)
-                    {
-                        blocked = true;
-                        break;
-                    }
+                    if (rect.Right > area.Left && rect.Left < area.Right) return false;
                 }
             }
             catch (Exception)
             {
-                // Explorer may be restarting or block UIA. Never cover unknown buttons.
-                blocked = true;
+                return null;
             }
-            cachedBar = bar;
-            cachedArea = area;
-            cachedTick = now;
-            cachedFree = foundButton && !blocked;
-            return cachedFree;
+            return foundButton ? (bool?)true : null;
         }
 
         internal static Rectangle GetBounds()
@@ -159,7 +182,8 @@ namespace MusicBar
                 right = notify.Left - gap;
                 int y = panel.Top + (panel.Bottom - panel.Top - height) / 2;
                 var slot = new Rectangle(right - width, y, width, height);
-                if (y >= panel.Top && SpaceFree(bar, Rectangle.Inflate(slot, gap / 2, 0))) return slot;
+                if (y >= panel.Top && slots.IsFree(bar, Rectangle.Inflate(slot, gap / 2, 0),
+                    Environment.TickCount, SpaceFree)) return slot;
             }
 
             return new Rectangle(right - width, panel.Top - height - gap / 2, width, height);
