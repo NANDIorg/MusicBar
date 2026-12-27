@@ -5,4 +5,4 @@ using System.Reflection;
 [assembly: AssemblyProduct("MusicBar")]
 [assembly: AssemblyCompany("NANDIorg")]
 [assembly: AssemblyCopyright("Copyright (c) 2026 NANDIorg")]
-[assembly: AssemblyVersion("1.2.1.0")]
+[assembly: AssemblyVersion("1.2.2.0")]

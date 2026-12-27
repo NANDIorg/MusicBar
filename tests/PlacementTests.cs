@@ -23,6 +23,10 @@ namespace MusicBar
             int width, int height, uint flags);
         [DllImport("user32.dll")]
         private static extern bool DestroyWindow(IntPtr window);
+        [DllImport("user32.dll")]
+        private static extern int GetSystemMetrics(int metric);
+        [DllImport("user32.dll")]
+        private static extern bool SetProcessDpiAwarenessContext(IntPtr context);
 
         // Simulate the shell clamping the widget to the work area. Only move
         // this process's own hidden window. No real taskbar or input is needed.
@@ -43,9 +47,83 @@ namespace MusicBar
             finally { DestroyWindow(window); }
         }
 
+        private static void Place(IntPtr window, Rectangle bounds, bool show = true)
+        {
+            // SWP_NOACTIVATE with SWP_SHOWWINDOW or SWP_HIDEWINDOW.
+            if (!SetWindowPos(window, IntPtr.Zero, bounds.Left, bounds.Top, bounds.Width,
+                bounds.Height, show ? 0x50u : 0x90u) || !Placement.IsAt(window, bounds))
+                throw new Exception("Could not place the off-screen test window");
+        }
+
+        private static void CheckFullscreen()
+        {
+            var screen = new Rectangle(-24000, -18000, 360, 220);
+            var work = new Rectangle(screen.Left, screen.Top, 360, 188);
+            var second = new Rectangle(screen.Right, screen.Top, 360, 220);
+            var desktop = new Rectangle(GetSystemMetrics(76), GetSystemMetrics(77),
+                GetSystemMetrics(78), GetSystemMetrics(79));
+            if (desktop.IntersectsWith(Rectangle.Union(screen, second)))
+                throw new Exception("Synthetic displays overlap the real desktop");
+
+            Check(Placement.FullscreenDecision(screen, work, Rectangle.Inflate(screen, -1, -1)) == true,
+                "one pixel rounding at display edges");
+            Check(Placement.FullscreenDecision(screen, work, Rectangle.Union(screen, second)) == true,
+                "fullscreen spanning monitors");
+            Check(Placement.IgnoreWindow("WorkerW", 0) && Placement.IgnoreWindow("Progman", 0) &&
+                Placement.IgnoreWindow("Shell_TrayWnd", 0) && Placement.IgnoreWindow("Shell_SecondaryTrayWnd", 0),
+                "Explorer desktop and taskbars ignored");
+            Check(Placement.IgnoreWindow("Overlay", 0x80020) && !Placement.IgnoreWindow("Player", 0x80000),
+                "ignore click-through layered overlays");
+
+            // A hidden owner keeps these non-activating popups out of the taskbar.
+            Func<IntPtr, IntPtr> create = owner => CreateWindowEx(0, "STATIC", "", 0x80000000,
+                screen.Left, screen.Top, screen.Width, screen.Height, owner, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+            Action<bool, string> expect = (hidden, scenario) => {
+                // Allow DWM to catch up with the most recent resize.
+                int stable = 0;
+                for (int i = 0; i < 30 && stable < 3; i++)
+                {
+                    System.Threading.Thread.Sleep(20);
+                    stable = Placement.HasFullscreen(screen, work) == hidden ? stable + 1 : 0;
+                }
+                Check(stable == 3, scenario);
+            };
+            IntPtr parent = create(IntPtr.Zero);
+            if (parent == IntPtr.Zero) throw new Exception("Cannot create test window owner");
+            try
+            {
+                IntPtr video = create(parent), other = create(parent);
+                Place(other, second);
+                expect(false, "fullscreen on the second display only");
+                Place(video, screen);
+                expect(true, "fullscreen without focus");
+                Place(other, second);
+                expect(true, "window on the second display moves to the front");
+                Place(other, Rectangle.Inflate(screen, -60, -60));
+                expect(true, "small popup over video");
+                Place(other, work);
+                expect(false, "maximized app covers video on the same display");
+                Place(other, second);
+                expect(true, "video revealed after moving app to second display");
+                Place(video, work);
+                expect(false, "exit fullscreen without activating the window");
+                Place(video, screen);
+                expect(true, "re-enter fullscreen");
+                Place(video, screen, false);
+                expect(false, "hidden video does not block widget");
+                Place(video, screen);
+                expect(true, "restored video blocks widget");
+                if (!DestroyWindow(video)) throw new Exception("Cannot close test window");
+                expect(false, "video closed with second display still occupied");
+            }
+            finally { DestroyWindow(parent); }
+        }
+
         private static void Main()
         {
+            SetProcessDpiAwarenessContext(new IntPtr(-4));
             CheckWindowPosition();
+            CheckFullscreen();
             var slot = new Rectangle(900, 1036, 464, 40);
             Check(Placement.OnTaskbarRow(slot, 1032, 1080), "real taskbar button in row");
             Check(!Placement.OnTaskbarRow(slot, 1000, 1038), "menu grazing row is not a button");

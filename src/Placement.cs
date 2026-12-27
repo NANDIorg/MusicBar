@@ -13,6 +13,7 @@ namespace MusicBar
         private struct Rect
         {
             public int Left, Top, Right, Bottom;
+            public Rectangle Bounds { get { return Rectangle.FromLTRB(Left, Top, Right, Bottom); } }
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -35,8 +36,11 @@ namespace MusicBar
         private static extern bool IsIconic(IntPtr window);
         [DllImport("user32.dll")]
         private static extern uint GetDpiForWindow(IntPtr window);
+        private delegate bool EnumWindowProc(IntPtr window, IntPtr param);
         [DllImport("user32.dll")]
-        private static extern IntPtr GetForegroundWindow();
+        private static extern bool EnumWindows(EnumWindowProc callback, IntPtr param);
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
+        private static extern int GetWindowLong(IntPtr window, int index);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern int GetClassName(IntPtr window, StringBuilder name, int capacity);
         [DllImport("user32.dll")]
@@ -54,23 +58,54 @@ namespace MusicBar
             return GetCloaked(window, 14, out cloaked, sizeof(int)) == 0 && cloaked != 0;
         }
 
-        private static bool IsFullScreen(IntPtr bar, Rect monitor)
+        private static bool Covers(Rectangle frame, Rectangle area)
         {
-            IntPtr fg = GetForegroundWindow();
-            if (fg == IntPtr.Zero || fg == bar || !IsWindowVisible(fg) || IsIconic(fg))
-                return false;
-            Rect frame;
-            if (GetFrame(fg, 9, out frame, Marshal.SizeOf(typeof(Rect))) != 0
-                && !GetWindowRect(fg, out frame)) return false;
-            if (frame.Left > monitor.Left + 1 || frame.Top > monitor.Top + 1 ||
-                frame.Right < monitor.Right - 1 || frame.Bottom < monitor.Bottom - 1)
-                return false;
-            // Clicking an empty desktop foregrounds a monitor-sized Explorer window.
+            return area.Width > 0 && area.Height > 0 &&
+                frame.Left <= area.Left + 1 && frame.Top <= area.Top + 1 &&
+                frame.Right >= area.Right - 1 && frame.Bottom >= area.Bottom - 1;
+        }
+
+        // null means the window does not decide visibility. Continue down the
+        // stack past smaller windows and applications on the other display.
+        internal static bool? FullscreenDecision(Rectangle screen, Rectangle workArea, Rectangle frame)
+        {
+            if (Covers(frame, screen)) return true;
+            if (Covers(frame, workArea)) return false;
+            return null;
+        }
+
+        internal static bool IgnoreWindow(string cls, int extendedStyle)
+        {
+            const int layeredTransparent = 0x80000 | 0x20;
+            return cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" ||
+                cls == "Shell_SecondaryTrayWnd" || (extendedStyle & layeredTransparent) == layeredTransparent;
+        }
+
+        internal static bool HasFullscreen(Rectangle screen, Rectangle workArea)
+        {
+            // Focus can move to another display without changing what is shown
+            // here. Stop at the first app covering this monitor's work area.
+            bool fullscreen = false;
             var name = new StringBuilder(128);
-            GetClassName(fg, name, name.Capacity);
-            string cls = name.ToString();
-            return cls != "Progman" && cls != "WorkerW" &&
-                   cls != "Shell_SecondaryTrayWnd" && !IsCloaked(fg);
+            EnumWindows(delegate(IntPtr window, IntPtr unused) {
+                Rect bounds;
+                if (!IsWindowVisible(window) || IsIconic(window) || !GetWindowRect(window, out bounds))
+                    return true;
+                // Filter small windows before doing any cross-process DWM queries.
+                if (!FullscreenDecision(screen, workArea, bounds.Bounds).HasValue) return true;
+                if (GetClassName(window, name, name.Capacity) == 0 ||
+                    IgnoreWindow(name.ToString(), GetWindowLong(window, -20)) || IsCloaked(window))
+                    return true;
+                Rect frame;
+                // DWM omits the invisible resize border on maximized windows.
+                if (GetFrame(window, 9, out frame, Marshal.SizeOf(typeof(Rect))) == 0)
+                    bounds = frame;
+                bool? decision = FullscreenDecision(screen, workArea, bounds.Bounds);
+                if (!decision.HasValue) return true;
+                fullscreen = decision.Value;
+                return false;
+            }, IntPtr.Zero);
+            return fullscreen;
         }
 
         internal static bool IsAt(IntPtr window, Rectangle target)
@@ -163,7 +198,7 @@ namespace MusicBar
             var screen = info.Monitor;
             // Auto-hide moves the whole panel off-screen, leaving a thin strip.
             if (panel.Bottom > screen.Bottom + 2 || panel.Top >= screen.Bottom - 2 ||
-                panel.Bottom - panel.Top < 12 || IsFullScreen(bar, screen))
+                panel.Bottom - panel.Top < 12 || HasFullscreen(screen.Bounds, info.Work.Bounds))
                 return Rectangle.Empty;
 
             uint dpi = GetDpiForWindow(bar);
