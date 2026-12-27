@@ -12,7 +12,7 @@ using System.Windows.Markup;
 using System.Windows.Threading;
 [assembly: AssemblyTitle("MusicBar Dock")]
 [assembly: AssemblyDescription("Панель мониторинга и музыки для Android по USB")]
-[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
 [assembly: TargetFramework(".NETFramework,Version=v4.8")]
 namespace MusicBar
 {
@@ -129,9 +129,10 @@ namespace MusicBar
         [STAThread] public static void Main()
         {
             bool only;
+            using(var reopen=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\MusicBar.Dock.Show.33B22E61"))
             using(var singleton = new Mutex(true,@"Local\MusicBar.Dock.33B22E61",out only))
             {
-                if (!only) {MessageBox.Show("Окно MusicBar Dock уже открыто.", "MusicBar Dock"); return;}
+                if (!only) {reopen.Set();return;}
                 try
                 {
                     var app=new Application();
@@ -153,7 +154,7 @@ namespace MusicBar
                         string adbError="";
                         int ticks=0;
                         Action scan=delegate {
-                            if(closing) return;
+                            if(closing || !w.IsVisible) return;
                             List<WindowsPhone> windows;
                             try {windows=DockWindowsPhones.Scan();}
                             catch(Exception){windows=new List<WindowsPhone>();}
@@ -174,11 +175,19 @@ namespace MusicBar
                             refresh.Opacity=.6;
                             usb.Refresh();
                         };
-                        timer.Tick+=delegate {
+                        Action refreshStatus=delegate {
                             info.Text=(server.HasClient?"Панель открыта":"Ожидание подключения")+"   ·   "+server.Music;
+                        };
+                        timer.Tick+=delegate {
+                            refreshStatus();
                             if(++ticks%3==0) scan();
                         };
-                        timer.Start();
+                        w.IsVisibleChanged+=delegate {
+                            if(!w.IsVisible || closing) {timer.Stop();return;}
+                            refreshStatus();
+                            scan();
+                            timer.Start();
+                        };
                         preview.Click+=delegate
                         {
                             try {Process.Start(new ProcessStartInfo(server.Url){UseShellExecute=true});}
@@ -196,10 +205,17 @@ namespace MusicBar
                                 if(chosen.Same(picker.Selected) && picker.Selected.Ready) message.Text=status;
                             }
                         };
-                        w.Closing+=delegate {closing=true;timer.Stop();};
-                        app.Run(w);
+                        using(var tray=new DockTray(app,w,reopen))
+                            app.Run(w);
                     }
-                    finally {usb.StopWatch();server.Dispose();lock(gate)usb.Disconnect();}
+                    finally
+                    {
+                        closing=true;
+                        timer.Stop();
+                        usb.StopWatch();
+                        server.Dispose();
+                        lock(gate) usb.Disconnect();
+                    }
                 }
                 catch(Exception e)
                 {

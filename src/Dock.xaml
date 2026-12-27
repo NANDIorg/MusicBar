@@ -103,7 +103,7 @@
     </Grid>
     <TextBlock Name="Message" Grid.Row="5" TextWrapping="Wrap" Foreground="#D4D8E3" LineHeight="20" VerticalAlignment="Center"
                Text="Проверяю подключение по USB…"/>
-    <TextBlock Grid.Row="6" VerticalAlignment="Center" Foreground="#A1A7B7" Text="Чтобы панель работала, оставьте это окно открытым или сверните его." FontSize="13"/>
+    <TextBlock Grid.Row="6" VerticalAlignment="Center" Foreground="#A1A7B7" Text="Крестик скрывает окно в трей. Чтобы остановить сервер, выберите «Выйти»." FontSize="13"/>
   </Grid>
   </Grid>
 </Window>

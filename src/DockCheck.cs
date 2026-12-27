@@ -104,7 +104,23 @@ namespace MusicBar {
             Check(!page.Contains(server.Key)&&page.Contains("MusicBar"),"page loaded without key");
             Get(server,"/state",false,403);
             Get(server,"/state");
-            Thread.Sleep(3400);
+            // Use an unnamed event so this check cannot wake a live Dock instance.
+            string session=server.Url;
+            w.ShowActivated=false;
+            w.ShowInTaskbar=false;
+            w.Opacity=0;
+            using(var reopen=new EventWaitHandle(false,EventResetMode.AutoReset))
+            using(var tray=new DockTray(app,w,reopen)){
+                w.Show();
+                w.Close();
+                Check(!w.IsVisible && app.ShutdownMode==ShutdownMode.OnExplicitShutdown,"close to tray");
+                Thread.Sleep(3400);
+                Get(server,"/state");
+                Check(server.Url==session && server.HasClient,"same server and credentials while hidden");
+                tray.Show();
+                Check(w.IsVisible && server.Url==session,"restore existing session");
+                w.Close();
+            }
             var data=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(Encoding.UTF8.GetString(Get(server,"/state")));
             var points=(System.Collections.ArrayList)data["points"];
             Check(points.Count>=2,"metrics stream");
