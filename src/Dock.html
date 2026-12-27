@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101116">
+<title>MusicBar · Экран ПК</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg:#101116;--ink:#f6f7fa;--muted:#a9adb9;--line:#ffffff16;--yellow:#ffcf24;--teal:#68e0c3;--blue:#8daaff;--pink:#ff567c}
+body{margin:0;color:var(--ink);background:var(--bg);font:500 clamp(13px,1.77vw,18px)/1.25 "Segoe UI",Roboto,Arial,sans-serif;font-variant-numeric:tabular-nums;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+button,input{font:inherit;color:inherit;cursor:pointer;touch-action:manipulation}
+button{flex:none;padding:0;border:0;background:transparent;min-width:44px;min-height:44px;border-radius:50%;display:grid;place-items:center}
+button:active:not(:disabled){transform:scale(.94);background-color:#ffffff20}
+button:disabled,input:disabled{opacity:.34;cursor:default}
+button:focus-visible,input:focus-visible{outline:2px solid #fff;outline-offset:3px}
+svg{display:block;width:1.55em;height:1.55em;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.wrap{width:min(100%,1250px);margin:auto;height:100dvh;min-height:270px;display:grid;grid-template-rows:clamp(44px,13dvh,75px) 1fr;padding:0 max(env(safe-area-inset-right),3vw) max(env(safe-area-inset-bottom),3.7dvh) max(env(safe-area-inset-left),3vw)}
+header,header>div,.row,.state,.labels,.control,.meter,.headline{display:flex;align-items:center}
+header{justify-content:space-between}
+header>div{gap:.7em}
+header strong{font-size:1.16em;letter-spacing:-.04em}
+.logo{border-radius:50%;padding:4px;background:var(--yellow);color:#171717;width:1.8em;height:1.8em;stroke-width:2.55}
+.state{color:var(--muted);font-size:.88em;gap:.55em;margin-left:.45em}
+.state:before{content:"";width:7px;height:7px;border-radius:50%;background:#ff9367}
+.on .state:before{background:var(--teal)}
+time{font-size:1.42em;font-weight:600;letter-spacing:-.03em}
+#expand{margin-right:-9px;color:#c5c8d2}
+#expand svg{width:1.35em}
+main{min-height:0;display:grid;grid-template-columns:1.15fr 1fr;gap:3vw}
+.data{min-width:0;display:grid;grid-template-rows:1fr 1fr auto;gap:3dvh}
+.graph{display:flex;flex-direction:column;justify-content:space-between;gap:1.1dvh;min-height:0}
+.row{justify-content:space-between;gap:.5em}
+.row strong{font-size:1.55em;line-height:1;font-weight:600;letter-spacing:-.035em;color:var(--accent)}
+.row strong small{font-size:.69em;margin-left:.15em}
+.chip{display:flex;align-items:center;gap:.55em;font-weight:600}
+.chip svg{width:1.32em;height:1.32em;color:var(--accent)}
+#heat{font-size:.95em;font-weight:500;letter-spacing:-.01em;color:var(--muted);margin-right:.8em}
+.field{position:relative;flex:1;min-height:25px;border-bottom:1px solid var(--line);background:linear-gradient(180deg,var(--line),var(--line) 1px,transparent 1px,transparent 50%,var(--line) 50%,var(--line) calc(50% + 1px),transparent calc(50% + 1px))}
+canvas{position:absolute;inset:0;width:100%;height:100%}
+.scale{position:absolute;top:3px;left:2px;color:var(--muted);font-size:max(10px,.72em);font-weight:400}
+.mem{display:grid;grid-template-columns:1fr 1fr;gap:1.4em;padding-bottom:1dvh}
+.labels{align-items:baseline;justify-content:space-between;font-size:.88em;color:var(--muted);gap:4px;white-space:nowrap}
+.labels b{color:var(--ink);font-weight:500}
+.rail{height:5px;border-radius:6px;margin-top:.65em;background:#ffffff1a;overflow:hidden}
+.rail i{display:block;height:100%;width:0;background:var(--accent);border-radius:6px}
+.player{background:radial-gradient(ellipse at 2% 0%,#39313b,transparent 78%),#202128;border:1px solid #ffffff0f;border-radius:clamp(16px,2.7vw,32px);padding:clamp(12px,4.7dvh,38px) clamp(13px,2.6vw,36px) clamp(8px,2.3dvh,32px);display:flex;flex-direction:column;justify-content:space-between;min-width:0;min-height:0}
+.headline{gap:1.15em;color:#e3dfe7;min-width:0}
+.cover{width:clamp(60px,min(24dvh,12.5vw),145px);aspect-ratio:1;position:relative;border-radius:14%;background:#33343c;overflow:hidden;flex:none;box-shadow:0 6px 18px #090a0d33}
+.cover svg,.cover img{width:100%;height:100%;position:absolute;inset:0;object-fit:cover}
+.cover svg{color:var(--yellow);padding:26%;stroke-width:1.6}
+.metadata{min-width:0;flex:1}
+.metadata>div{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#song{color:var(--ink);font-size:clamp(18px,2.6vw,34px);line-height:1.18;font-weight:650;letter-spacing:-.03em;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;white-space:normal;overflow-wrap:anywhere}
+#artist{margin-top:.38em;color:#c3bec8;font-size:1.05em}
+.control{justify-content:space-around;gap:.1em}
+.control button{min-width:46px;min-height:46px}
+.control svg{width:1.75em;height:1.75em;fill:currentColor;stroke-width:1.4}
+#heart svg{stroke-width:1.8;fill:transparent}
+#heart[aria-pressed=true] svg{color:var(--pink);fill:var(--pink)}
+#toggle{width:clamp(48px,min(17dvh,8.5vw),90px);aspect-ratio:1;background:var(--yellow);color:#171614;box-shadow:0 3px 20px #ffc30f12}
+#toggle:active{background:#ffdd6b}
+#toggle svg{width:49%;height:49%}
+.meter{gap:.6em}
+.meter button{margin-left:-8px}
+.meter svg{width:1.4em;height:1.4em}
+.meter output{font-size:.98em;text-align:right;min-width:3.1em}
+#volumeHint{font-size:.91em;color:#cbc7d1;line-height:1.2}
+input[type=range]{appearance:none;min-width:0;flex:1;background:transparent;height:44px;margin:0;touch-action:none}
+input[type=range]::-webkit-slider-runnable-track{background:linear-gradient(to right,#f3f4f6 var(--vol,0%),#ffffff30 var(--vol,0%));height:5px;border-radius:9px}
+input[type=range]::-webkit-slider-thumb{appearance:none;box-shadow:0 1px 5px #0006;width:17px;height:17px;border-radius:50%;background:#fff;margin-top:-6px}
+input[type=range]::-moz-range-track{height:5px;background:#ffffff30}
+input[type=range]::-moz-range-progress{height:5px;background:white}
+#toast{position:fixed;bottom:1.1em;left:50%;transform:translateX(-50%);background:#fafafa;color:#15151b;box-shadow:0 5px 25px #0009;border-radius:13px;font-size:14px;padding:.8em 1.2em;max-width:90vw;width:max-content;text-align:center;z-index:5;pointer-events:none}
+[hidden]{display:none!important}
+@media(orientation:portrait),(max-width:614px){
+ .wrap{padding:0 5vw 3.5dvh;grid-template-rows:56px 1fr;min-height:554px}
+ main{grid-template-columns:1fr;grid-template-rows:1fr 1fr;gap:3vh}
+ .data{gap:2.5dvh}.player{padding:2.2dvh 6vw 1dvh}
+ .cover{width:min(23vw,13dvh)} .metadata{font-size:1.1em}
+ #song{font-size:1.45em}#toggle{width:clamp(48px,8.5dvh,75px)}
+ .control svg{width:2em;height:2em}
+}
+@media(max-height:327px) and (min-width:615px){
+ .wrap{padding-bottom:2vh;grid-template-rows:44px 1fr}
+ .data{gap:2vh}.player{padding-block:3vh 1vh}.cover{width:22dvh}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+ <div><svg class="logo" viewBox="0 0 24 24"><path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-8v6"/></svg><strong>MusicBar</strong><span class="state" id="status">Подключение</span></div>
+ <div><time id="clock"></time><button id="expand" aria-label="На весь экран"><svg viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg></button></div>
+</header>
+<main>
+ <section class="data" aria-label="Нагрузка за последнюю минуту">
+  <div class="graph" style="--accent:var(--teal)">
+   <div class="row"><div class="chip"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3M10 10h4v4h-4z"/></svg>Процессор</div><strong><span id="cpu">—</span><small>%</small></strong></div>
+   <div class="field"><canvas id="cpug" aria-label="График загрузки процессора"></canvas><span class="scale" id="cpusc"></span></div>
+  </div>
+  <div class="graph" style="--accent:var(--blue)">
+   <div class="row"><div class="chip"><svg viewBox="0 0 24 24"><path d="M2 4v15M2 6h20v11H2m5 3h7"/><circle cx="8" cy="11.5" r="2.5"/><circle cx="16" cy="11.5" r="2.5"/></svg>Видеокарта</div><strong><span id="heat"></span><span id="gpu">—</span><small>%</small></strong></div>
+   <div class="field"><canvas id="gpug" aria-label="График загрузки видеокарты"></canvas><span class="scale" id="gpusc"></span></div>
+  </div>
+  <div class="mem">
+   <div style="--accent:var(--teal)"><div class="labels"><b>ОЗУ</b><span id="ram">—</span></div><div class="rail"><i id="ramfill"></i></div></div>
+   <div style="--accent:var(--blue)"><div class="labels"><b>VRAM</b><span id="vram">—</span></div><div class="rail"><i id="vramfill"></i></div></div>
+  </div>
+ </section>
+ <section class="player" aria-label="Яндекс Музыка">
+  <div class="headline"><div class="cover"><svg viewBox="0 0 24 24"><path d="M5 10v4m4-8v12m4-15v18m4-14v10m4-8v6"/></svg><img id="image" alt="" hidden></div>
+   <div class="metadata" aria-live="polite"><div id="song">Яндекс Музыка</div><div id="artist">Ожидание плеера</div></div>
+  </div>
+  <div class="control">
+   <button id="previous" aria-label="Предыдущий трек" disabled><svg viewBox="0 0 24 24"><path d="M5 5h1.6v14H5zM19 5.3 8.5 12 19 18.7Z"/></svg></button>
+   <button id="toggle" aria-label="Воспроизвести" disabled><svg viewBox="0 0 24 24"><path id="playIcon" d="M7.5 4.5 19.5 12l-12 7.5z"/></svg></button>
+   <button id="next" aria-label="Следующий трек" disabled><svg viewBox="0 0 24 24"><path d="M19 5h-1.6v14H19zM5 5.3 15.5 12 5 18.7Z"/></svg></button>
+   <button id="heart" aria-label="Лайк" disabled><svg viewBox="0 0 24 24"><path d="M12 20.7C11 20 2.5 14.4 2.5 8.9 2.5 3.1 8.9 1.9 12 6.1 15.1 1.9 21.5 3.1 21.5 8.9 21.5 14.4 13 20 12 20.7Z"/></svg></button>
+  </div>
+  <div class="meter">
+   <button id="mute" aria-label="Выключить звук" disabled><svg viewBox="0 0 24 24"><path d="M2 9h4l5-4v14l-5-4H2Z"/><path id="sound" d="M15 8q4 4 0 8m3.3-11q6.7 7 0 14"/></svg></button>
+   <input type="range" id="level" min="0" max="100" step="1" value="0" aria-label="Громкость Яндекс Музыки" disabled><output id="pct" for="level">—</output>
+   <span id="volumeHint" hidden>Громкость доступна при воспроизведении</span>
+  </div>
+ </section>
+</main>
+</div>
+<div id="toast" role="status" hidden></div>
+<script>
+const $=id=>document.getElementById(id)
+const key=location.hash.slice(1)||sessionStorage.getItem('mbKey')
+if(key){sessionStorage.setItem('mbKey',key);history.replaceState(null,'','/')}
+const headers={'X-Dock-Key':key||''}
+let last=null,online=false,busy=false,polling=false,coverId=0,coverURL='',levelUntil=0,remember=40,waitingLevel=null,toastID,wake
+const print=(v,n=1)=>v==null?'—':Number(v.toFixed(n)).toLocaleString('ru-RU')
+function clock(){$('clock').textContent=new Date().toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'})}
+clock();setInterval(clock,5000)
+function toast(s){clearTimeout(toastID);$('toast').hidden=false;$('toast').textContent=s;toastID=setTimeout(()=>$('toast').hidden=true,2700)}
+function graph(id,points,color){
+ const cv=$(id+'g'),ctx=cv.getContext('2d'),d=Math.min(window.devicePixelRatio||1,3)
+ const w=cv.clientWidth,h=cv.clientHeight
+ if(!w||!h)return
+ cv.width=Math.round(w*d);cv.height=Math.round(h*d);ctx.scale(d,d)
+ const data=points.slice(-60).map(p=>p[id]),max=Math.max(25,Math.ceil(Math.max(0,...data)/25)*25)
+ const span=Math.max(10,data.length)
+ $(id+'sc').textContent=max+' %  ·  '+span+' с'
+ const gradient=ctx.createLinearGradient(0,0,0,h);gradient.addColorStop(0,color+'59');gradient.addColorStop(1,color+'05')
+ let line=[]
+ function draw(){
+  if(!line.length)return
+  ctx.beginPath();for(const [x,y] of line)ctx.lineTo(x,y)
+  ctx.lineWidth=2;ctx.strokeStyle=color;ctx.lineJoin='round';ctx.lineCap='round';ctx.stroke()
+  const [xx,yy]=line.at(-1);ctx.lineTo(xx,h);ctx.lineTo(line[0][0],h);ctx.closePath();ctx.fillStyle=gradient;ctx.fill()
+  ctx.beginPath();ctx.arc(xx,yy,3,0,Math.PI*2);ctx.fillStyle=color;ctx.fill();line=[]
+ }
+ data.forEach((v,i)=>{if(v==null){draw();return}line.push([2+(span-data.length+i)*(w-6)/(span-1),h-3-(h-6)*v/max])});draw()
+}
+function meters(s){
+ const p=s.points.at(-1)||{}
+ $('cpu').textContent=print(p.cpu);$('gpu').textContent=print(p.gpu)
+ $('heat').textContent=p.temp==null?'':p.temp+' °C'
+ for(const name of ['ram','vram']){
+  const v=p[name],total=p[name+'Max'],unit=name==='ram'?1:1024
+  $(name).textContent=v!=null&&total?print(v/unit)+' / '+print(total/unit)+' ГБ':'—'
+  $(name+'fill').style.width=(v!=null&&total?100*v/total:0)+'%'
+ }
+ graph('cpu',s.points,'#68e0c3');graph('gpu',s.points,'#8daaff')
+}
+async function art(id){
+ if(id===coverId)return
+ coverId=id;$('image').hidden=true
+ if(coverURL){URL.revokeObjectURL(coverURL);coverURL=''}
+ if(!id)return
+ try{
+  const r=await fetch('/cover',{headers,signal:AbortSignal.timeout(3200)})
+  if(!r.ok)return
+  const b=await r.blob();if(coverId!==id)return
+  coverURL=URL.createObjectURL(b);$('image').src=coverURL;$('image').hidden=false
+ }catch{if(coverId===id)coverId=0}
+}
+$('image').onerror=()=>{$('image').hidden=true}
+function level(v){
+ $('volumeHint').hidden=v>=0;$('level').hidden=$('pct').hidden=v<0
+ $('pct').textContent=v<0?'—':v+'%';$('level').value=Math.max(v,0)
+ $('level').style.setProperty('--vol',Math.max(v,0)+'%')
+ if(v>0)remember=v
+ $('sound').setAttribute('d',v===0?'M16 9l6 6m-6 0 6-6':'M15 8q4 4 0 8m3.3-11q6.7 7 0 14')
+ $('mute').ariaLabel=v===0?'Включить звук':'Выключить звук'
+}
+function controls(){
+ const s=last||{},ready=online&&!busy&&s.available
+ $('toggle').disabled=!(ready&&s.toggle);$('previous').disabled=!(ready&&s.prev);$('next').disabled=!(ready&&s.next)
+ $('heart').disabled=!ready||s.liked==null
+ $('mute').disabled=$('level').disabled=!online||!(s.volume>=0)
+}
+function paint(s){
+ last=s;online=true;document.body.classList.add('on');$('status').textContent='ПК подключён'
+ meters(s);art(s.art)
+ if($('song').textContent!==s.title)$('song').textContent=s.title||'Яндекс Музыка'
+ $('artist').textContent=s.artist||(s.available?'На компьютере':'Откройте плеер на ПК')
+ $('toggle').ariaLabel=s.playing?'Пауза':'Воспроизвести'
+ $('playIcon').setAttribute('d',s.playing?'M6 5h3.5v14H6zM14.5 5H18v14h-3.5z':'M7.5 4.5 19.5 12l-12 7.5z')
+ $('heart').setAttribute('aria-pressed',String(s.liked===true))
+ $('heart').ariaLabel=s.liked?'Убрать лайк':'Поставить лайк'
+ if(Date.now()>levelUntil&&waitingLevel==null)level(s.volume)
+ controls()
+}
+async function poll(){
+ if(polling||document.hidden)return
+ polling=true
+ try{
+  const r=await fetch('/state',{headers,signal:AbortSignal.timeout(2600)})
+  if(!r.ok)throw Error()
+  paint(await r.json())
+ }catch{
+  online=false;document.body.classList.remove('on');$('status').textContent='Нет связи с ПК';controls()
+ }finally{polling=false}
+}
+async function command(name){
+ if(!online||busy||!last)return
+ const track=last.track;busy=true;controls()
+ try{
+  const r=await fetch('/cmd/'+name,{method:'POST',headers:{...headers,'X-Dock-Track':String(track)},signal:AbortSignal.timeout(5500)})
+  if(!r.ok)toast('Команда не подтверждена. Проверьте плеер на ПК')
+ }catch{toast('Проверьте подключение к ПК')}
+ finally{
+  if(name==='like'||name==='unlike')await poll()
+  busy=false;controls()
+  if(waitingLevel!=null)flushLevel()
+  else setTimeout(poll,130)
+ }
+}
+for(const id of ['previous','toggle','next'])$(id).onclick=()=>command(id)
+$('heart').onclick=()=>command(last.liked?'unlike':'like')
+let queued
+function flushLevel(){
+ if(busy||waitingLevel==null)return
+ const v=waitingLevel;waitingLevel=null;command('level/'+v)
+}
+function adjust(v){level(v);levelUntil=Date.now()+1400;waitingLevel=v;clearTimeout(queued);queued=setTimeout(flushLevel,95)}
+$('mute').onclick=()=>adjust(+$('level').value?0:remember)
+$('level').oninput=e=>adjust(+e.target.value)
+$('level').onchange=flushLevel
+async function awake(){
+ if(!document.hidden&&navigator.wakeLock&&(!wake||wake.released))try{wake=await navigator.wakeLock.request('screen')}catch{}
+}
+$('expand').onclick=async()=>{
+ try{
+   if(document.fullscreenElement){await document.exitFullscreen();return}
+   await document.documentElement.requestFullscreen()
+   try{await screen.orientation.lock('landscape')}catch{}
+   await awake()
+ }catch{toast('Поверните телефон горизонтально')}
+}
+document.addEventListener('fullscreenchange',()=>{$('expand').ariaLabel=document.fullscreenElement?'Выйти из полноэкранного режима':'На весь экран'})
+document.addEventListener('visibilitychange',()=>{poll();awake()})
+window.addEventListener('resize',()=>{if(last)meters(last)})
+poll();awake();setInterval(poll,1000)
+</script>
+</body>
+</html>

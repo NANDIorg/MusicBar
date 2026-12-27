@@ -1,0 +1,16 @@
+$ErrorActionPreference = 'Stop'
+$compiler = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+$driver = Join-Path (Split-Path -Parent $PSScriptRoot) 'src\DockUsb.cs'
+$bin = Join-Path $PSScriptRoot 'test-bin'
+New-Item -ItemType Directory -Path $bin -Force | Out-Null
+Push-Location -LiteralPath $PSScriptRoot
+try {
+    & $compiler /nologo /codepage:65001 /target:exe /platform:x64 '/out:test-bin\adb.exe' 'Stub.cs'
+    if ($LASTEXITCODE -ne 0) { throw 'Mock compilation failed' }
+    & $compiler /nologo /codepage:65001 /target:exe /platform:x64 '/out:test-bin\PickerTests.exe' 'PickerTests.cs' $driver
+    if ($LASTEXITCODE -ne 0) { throw 'Test compilation failed' }
+    & (Join-Path $bin 'PickerTests.exe')
+    if ($LASTEXITCODE -ne 0) { throw 'Phone picker test failed' }
+} finally {
+    Pop-Location
+}

@@ -1,0 +1,280 @@
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using Accessibility;
+
+namespace MusicBar
+{
+    // The Windows media session has no "like" operation. Use only the named
+    // toggle in the desktop player's accessible control group. No key injection.
+    internal sealed class LikeBridge
+    {
+        private readonly object gate = new object();
+        private IntPtr window;
+        private uint owner;
+        private IAccessible panel;
+        private int lastSearch;
+        private bool searched;
+
+        [ComImport, Guid("6D5140C1-7436-11CE-8034-00AA006009FA"),
+            InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IServiceProvider
+        {
+            [PreserveSig] int QueryService(ref Guid service, ref Guid iid, out IntPtr value);
+        }
+
+        [DllImport("oleacc.dll")]
+        private static extern int AccessibleObjectFromWindow(IntPtr wnd, int id, ref Guid iid,
+            [MarshalAs(UnmanagedType.Interface)] out IAccessible root);
+        [DllImport("oleacc.dll")]
+        private static extern int AccessibleChildren(IAccessible parent, int first, int count,
+            [Out, MarshalAs(UnmanagedType.LPArray, SizeParamIndex=2)] object[] items, out int fetched);
+        [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr wnd, out uint pid);
+        [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+        private static extern int GetClassName(IntPtr wnd, StringBuilder cls, int size);
+        [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindow proc, IntPtr param);
+        private delegate bool EnumWindow(IntPtr wnd, IntPtr param);
+
+        private static string Name(IAccessible a)
+        {
+            return (a.get_accName(0) ?? "").Replace('\u00A0', ' ').Trim();
+        }
+
+        private static int Role(IAccessible a) { return Convert.ToInt32(a.get_accRole(0)); }
+
+        // Request the Chromium accessibility interface. The first call can
+        // precede the document becoming available. A later poll will retry.
+        private static IAccessible Root(IntPtr hwnd)
+        {
+            var service = typeof(IAccessible).GUID;
+            IAccessible root;
+            if (AccessibleObjectFromWindow(hwnd, -4, ref service, out root) != 0 || root == null) return null;
+            var provider = root as IServiceProvider;
+            if (provider != null)
+            {
+                var ia2 = new Guid("E89F726E-C4F4-4C19-BB19-B647D7FA8478");
+                IntPtr value;
+                if (provider.QueryService(ref service, ref ia2, out value) == 0 && value != IntPtr.Zero)
+                    Marshal.Release(value);
+            }
+            root.get_accName(0);
+            root.get_accState(0);
+            return root;
+        }
+
+        private static List<IAccessible> Children(IAccessible parent)
+        {
+            var nodes = new List<IAccessible>();
+            int count = parent.accChildCount;
+            if (count < 1 || count > 100) return nodes;
+            object[] items = new object[count];
+            int fetched;
+            if (AccessibleChildren(parent, 0, count, items, out fetched) < 0) return nodes;
+            for (int i = 0; i < fetched; ++i)
+            {
+                var child = items[i] as IAccessible;
+                if (child == null && items[i] is int)
+                    child = parent.get_accChild(items[i]) as IAccessible;
+                if (child != null) nodes.Add(child);
+            }
+            return nodes;
+        }
+
+        private static bool IsPlayer(IAccessible a)
+        {
+            return Role(a) == 16 && Name(a) == "Плеер";
+        }
+
+        // Search containers from the end of the document (where playback
+        // controls live), skipping library rows, links and unrelated buttons.
+        private static IAccessible FindPanel(IAccessible node, int depth, ref int remaining)
+        {
+            if (node == null || depth > 30 || --remaining < 0) return null;
+            var children = Children(node);
+            foreach (var child in children)
+                if (IsPlayer(child)) return node;
+            for (int i = children.Count - 1; i >= 0 && remaining > 0; --i)
+            {
+                var child = children[i];
+                int role = Role(child);
+                if (role == 30 || role == 33 || role == 34 || role == 40 || role == 41 || role == 43) continue;
+                var found = FindPanel(child, depth + 1, ref remaining);
+                if (found != null) return found;
+            }
+            return null;
+        }
+
+        private bool CurrentWindow()
+        {
+            uint id;
+            return window != IntPtr.Zero && GetWindowThreadProcessId(window, out id) != 0 && id == owner;
+        }
+
+        private void Discover()
+        {
+            if (searched && unchecked((uint)(Environment.TickCount - lastSearch)) < 850) return;
+            searched = true;
+            lastSearch = Environment.TickCount;
+            var candidates = new List<IntPtr>();
+            EnumWindows(delegate(IntPtr h, IntPtr unused)
+            {
+                var cls = new StringBuilder(80);
+                GetClassName(h, cls, cls.Capacity);
+                uint pid;
+                if (cls.ToString() == "Chrome_WidgetWin_1" && GetWindowThreadProcessId(h, out pid) != 0
+                    && MusicMixer.IsMusic(pid)) candidates.Add(h);
+                return true;
+            }, IntPtr.Zero);
+            foreach (var h in candidates)
+            {
+                try
+                {
+                    uint pid;
+                    if (GetWindowThreadProcessId(h, out pid) == 0 || !MusicMixer.IsMusic(pid)) continue;
+                    var root = Root(h);
+                    int remaining = 360;
+                    var found = FindPanel(root, 0, ref remaining);
+                    if (found == null) continue;
+                    window = h;
+                    owner = pid;
+                    panel = found;
+                    return;
+                }
+                catch (Exception) { /* Another window may have closed while enumerating. */ }
+            }
+        }
+
+        private static string Key(string value)
+        {
+            return Regex.Replace((value ?? "").Normalize().Trim(), @"\s+", " ").ToLowerInvariant();
+        }
+
+        private sealed class Controls
+        {
+            internal IAccessible Heart;
+            internal int Likes, Previous, Next;
+            internal readonly List<string> Titles = new List<string>();
+            internal readonly List<string> Artists = new List<string>();
+        }
+
+        // Collect only controls in the player. Artist links are siblings of
+        // the player in this client, whereas the title link is inside it.
+        private static void Collect(IAccessible node, bool inPlayer, Controls controls, int depth, ref int limit)
+        {
+            if (depth > 14 || --limit < 0) throw new InvalidOperationException();
+            int role = Role(node);
+            if (role == 43)
+            {
+                if (!inPlayer) return;
+                string name = Name(node);
+                if (name == "Нравится") { ++controls.Likes; controls.Heart = node; }
+                if (name == "Предыдущая песня") ++controls.Previous;
+                if (name == "Следующая песня") ++controls.Next;
+                return;
+            }
+            if (role == 41 || role == 42)
+            {
+                var key = Key(Name(node));
+                if (key.Length != 0)
+                {
+                    if (inPlayer) controls.Titles.Add(key);
+                    else controls.Artists.Add(key);
+                }
+                return;
+            }
+            if (role == 40 || role == 33 || role == 34) return;
+            foreach (var c in Children(node)) Collect(c, inPlayer, controls, depth+1, ref limit);
+        }
+
+        internal static bool ArtistMatches(List<string> names, string expected)
+        {
+            string artist = Key(expected);
+            if (artist.Length == 0) return false;
+            if (names.Contains(artist)) return true;
+            // Multiple artist names are separate accessible labels. Compare
+            // complete labels, never an arbitrary substring (e.g. "A" in "AB").
+            var parts = Regex.Split(artist, @"\s*[,;]\s*|\s+(?:&|feat\.?|ft\.?)\s+");
+            if (parts.Length < 2) return false;
+            foreach (string part in parts)
+                if (part.Length == 0 || !names.Contains(part)) return false;
+            return true;
+        }
+
+        // Ask the accessibility provider to refresh its hit-test data, even
+        // when Chromium has not painted a background window recently. Never
+        // use the coordinates or the result of this query to dispatch a click.
+        private static void RequestUpdate(IAccessible container, IAccessible heart)
+        {
+            try
+            {
+                int x, y, w, h;
+                heart.accLocation(out x, out y, out w, out h, 0);
+                if (w > 0 && h > 0) container.accHitTest(x + w/2, y + h/2);
+            }
+            catch (Exception) { /* The tree may be updating. */ }
+        }
+
+        private static IAccessible Match(IAccessible container, MediaState expected)
+        {
+            var c = new Controls();
+            int groups = 0, limit = 160;
+            foreach (var child in Children(container))
+            {
+                bool player = IsPlayer(child);
+                if (player) ++groups;
+                Collect(child, player, c, 0, ref limit);
+            }
+            if (groups != 1 || c.Likes != 1 || c.Previous != 1 || c.Next != 1) return null;
+            RequestUpdate(container, c.Heart);
+            if (!c.Titles.Contains(Key(expected.Title)) || !ArtistMatches(c.Artists, expected.Artist)) return null;
+            return c.Heart;
+        }
+
+        internal static bool? Decode(int flags)
+        {
+            // Unavailable, mixed, invisible, readonly. Offscreen is allowed for
+            // a minimized window. FOCUSED (0x4) is unrelated to the like flag.
+            if ((flags & (1 | 0x20 | 0x8000 | 0x40)) != 0) return null;
+            return (flags & (8 | 16)) != 0;
+        }
+
+        private bool? Access(MediaState expected, bool? desired, Func<bool> stillCurrent)
+        {
+            if (expected == null || !expected.Available || String.IsNullOrWhiteSpace(expected.Title)
+                || String.IsNullOrWhiteSpace(expected.Artist)) return null;
+            lock (gate)
+            {
+                try
+                {
+                    if (!CurrentWindow()) panel = null;
+                    if (panel == null) Discover();
+                    if (panel == null) return null;
+                    IAccessible heart = Match(panel, expected);
+                    if (heart == null) { panel = null; return null; }
+                    var state = heart.get_accState(0);
+                    if (state == null || !CurrentWindow() || Name(heart) != "Нравится") return null;
+                    bool? value = Decode(Convert.ToInt32(state));
+                    if (!value.HasValue || !desired.HasValue) return value;
+                    // Set-only semantics. A concurrent change in Yandex Music
+                    // must never be undone by a stale click or retry.
+                    if (!MusicMixer.IsMusic(owner) || !stillCurrent()) return null;
+                    if (value.Value != desired.Value)
+                    {
+                        heart.accDoDefaultAction(0);
+                        RequestUpdate(panel, heart);
+                    }
+                    return desired.Value;
+                }
+                catch (Exception) { panel = null; return null; }
+            }
+        }
+
+        internal bool? Read(MediaState expected) { return Access(expected, null, null); }
+        internal bool TrySet(MediaState expected, bool desired, Func<bool> stillCurrent)
+        {
+            return Access(expected, desired, stillCurrent).HasValue;
+        }
+    }
+}
