@@ -158,15 +158,22 @@ internal class Stub
         }
         if(cmd=="shell -T sh")
         {
-            string data=Console.In.ReadToEnd().Trim();
+            // Inspect the actual bytes delivered to the Android shell. Console.In
+            // may consume a UTF-8 BOM, hiding an invalid prefix on the command.
+            string data;
+            using(var bytes=new MemoryStream())
+            {
+                Console.OpenStandardInput().CopyTo(bytes);
+                data=System.Text.Encoding.ASCII.GetString(bytes.ToArray());
+            }
             const string start="exec am start -a android.intent.action.VIEW ";
-            string url=" -d 'http://127.0.0.1:55331/#"+key+"'";
+            string url=" -d 'http://127.0.0.1:55331/#"+key+"'\n";
             if(!listing.Contains(own))return Invalid("Opened panel before reverse "+id);
             if(data==start+"-n org.nandiorg.musicbar/.MainActivity"+url)
             {
                 if(app=="absent"||app=="unsupported"||app=="unknown")return Invalid("App launch without package "+id);
                 Note("events","app "+id);
-                Console.WriteLine("Starting: Intent "+url);
+                Console.Write("Starting: Intent "+url);
                 if(app=="replace-launch")
                     File.WriteAllLines("devices.txt",rows.Select(row=>
                         row==line ? row.Replace(cols[0],"TEST_REPLACEMENT") : row));

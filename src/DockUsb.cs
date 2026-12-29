@@ -100,11 +100,30 @@ namespace MusicBar
             return noPassword && !secure ? "swipe" : "";
         }
 
+        private static readonly object stdinLock = new object();
+
+        private static Process StartCommand(ProcessStartInfo command, bool sendsInput)
+        {
+            if (!sendsInput) return Process.Start(command);
+            // .NET Framework creates and flushes a StreamWriter at Process.Start.
+            // In a UTF-8 console that emits a BOM before even a raw BaseStream
+            // write. Keep the same code page but omit the preamble for this pipe.
+            lock (stdinLock)
+            {
+                var previous = Console.InputEncoding;
+                if (previous.CodePage != Encoding.UTF8.CodePage || previous.GetPreamble().Length == 0)
+                    return Process.Start(command);
+                Console.InputEncoding = new UTF8Encoding(false);
+                try { return Process.Start(command); }
+                finally { Console.InputEncoding = previous; }
+            }
+        }
+
         // The dashboard URL contains the session key. Send it through stdin so
         // it does not appear on the Windows process command line or in the UI.
         private Reply Run(string arguments, string input = null, bool keyguard = false)
         {
-            using (var p = Process.Start(Command(arguments)))
+            using (var p = StartCommand(Command(arguments), input != null))
             {
                 var stdout = keyguard ? ReadKeyguard(p.StandardOutput) : p.StandardOutput.ReadToEndAsync();
                 var stderr = p.StandardError.ReadToEndAsync();
