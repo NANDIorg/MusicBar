@@ -4,7 +4,7 @@ using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
-using System.Threading;
+
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
@@ -19,48 +19,23 @@ using Microsoft.Win32;
 using Box = System.Drawing.Rectangle;
 
 [assembly: AssemblyTitle("MusicBar")]
-[assembly: AssemblyDescription("Мини-плеер для Яндекс Музыки")]
+[assembly: AssemblyDescription("Мини-плеер Яндекс Музыки и панель для Android по USB")]
 [assembly: TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace MusicBar
 {
-    static class Program
-    {
-        [STAThread]
-        public static void Main()
-        {
-            bool first;
-            using (var single = new Mutex(true, @"Local\MusicBar.Yandex.96D07231", out first))
-            {
-                if (!first) return;
-                try
-                {
-                    var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-                    var bar = new PlayerBar();
-                    bar.Start();
-                    app.Run();
-                    GC.KeepAlive(bar);
-                }
-                catch (Exception ex)
-                {
-                    MessageBox.Show("Не удалось открыть виджет.\n" + ex.GetBaseException().Message,
-                        "MusicBar", MessageBoxButton.OK, MessageBoxImage.Warning);
-                }
-                finally { single.ReleaseMutex(); }
-            }
-        }
-    }
-
     internal sealed class PlayerBar
     {
-        private readonly MediaBridge media = new MediaBridge();
-        private readonly LikeBridge likes = new LikeBridge();
+        private readonly MediaBridge media;
+        private readonly LikeBridge likes;
         private readonly Button like;
         private readonly System.Windows.Shapes.Path heart;
+        private readonly Geometry heartIcon;
+        private readonly Geometry reconnectIcon = Geometry.Parse("M15.5,8 A6.6,6.6 0 1 0 15,12 M15.5,2.5 V8 H10");
         private MediaState current;
         private bool? liked;
         private volatile int likeVersion;
-        private bool checkingLike, changingLike;
+        private bool checkingLike, changingLike, reconnectLike;
         internal readonly Window Window;
         private readonly TextBlock title, artist, percent;
         private readonly Grid details;
@@ -78,8 +53,10 @@ namespace MusicBar
         private bool? dark;
         private string detailTip;
 
-        internal PlayerBar()
+        internal PlayerBar(DockServer server, Action settings, Action hide)
         {
+            media = server.Media;
+            likes = server.Likes;
             using (var xaml = Assembly.GetExecutingAssembly().GetManifestResourceStream("Bar.xaml"))
                 Window = (Window)XamlReader.Load(xaml);
             title = Find<TextBlock>("TrackTitle");
@@ -89,6 +66,7 @@ namespace MusicBar
             cover = Find<Border>("Cover");
             like = Find<Button>("Like");
             heart = Find<System.Windows.Shapes.Path>("Heart");
+            heartIcon = heart.Data;
             prev = Find<Button>("Previous");
             toggle = Find<Button>("Toggle");
             next = Find<Button>("Next");
@@ -99,7 +77,7 @@ namespace MusicBar
             cross = Find<UIElement>("Cross");
             waves = Find<UIElement>("Waves");
 
-            like.Click += delegate { ChangeLike(); };
+            like.Click += delegate { if (reconnectLike) ReconnectLike(); else ChangeLike(); };
             prev.Click += delegate { Command("previous"); };
             toggle.Click += delegate { Command("toggle"); };
             next.Click += delegate { Command("next"); };
@@ -136,14 +114,14 @@ namespace MusicBar
                 e.Handled = true;
             };
             details.MouseLeftButtonUp += delegate { OpenPlayer(); };
-            BuildMenu();
+            BuildMenu(settings, hide);
             timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(500) };
             timer.Tick += delegate { Tick(); };
             // Explorer may push a topmost window back into the work area when
             // its taskbar menu opens. Recheck immediately, even between ticks.
             Window.LocationChanged += delegate { if (Window.IsVisible && !quitting) Move(); };
             Window.Closing += delegate { quitting = true; ++likeVersion; timer.Stop(); };
-            Window.Closed += delegate { Application.Current.Shutdown(); };
+
             ApplyTheme(SystemDark());
             ShowTrack(new MediaState());
             ShowVolume(-1);
@@ -296,14 +274,17 @@ namespace MusicBar
                 a.Title == b.Title && a.Artist == b.Artist && a.Album == b.Album;
         }
 
-        private void PaintLike(bool? value)
+        private void PaintLike(bool? value, bool reconnect = false)
         {
             liked = value;
-            like.IsEnabled = value.HasValue && !changingLike;
+            reconnectLike = !value.HasValue && reconnect;
+            like.IsEnabled = (value.HasValue || reconnectLike) && !changingLike;
+            heart.Data = reconnectLike ? reconnectIcon : heartIcon;
             if (value == true) heart.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "LikedInk");
             else heart.Fill = Brushes.Transparent;
             heart.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, value == true ? "LikedInk" : "Ink");
-            string label = !value.HasValue ? "Лайк недоступен. Нажмите на обложку, чтобы открыть плеер" :
+            string label = reconnectLike ? "Восстановить связь, не открывая плеер" :
+                !value.HasValue ? "Лайк недоступен. Нажмите на обложку, чтобы открыть плеер" :
                 (value.Value ? "Убрать из «Мне нравится»" : "Добавить в «Мне нравится»");
             like.ToolTip = changingLike && value.HasValue ? "Проверяем лайк…" : label;
             AutomationProperties.SetName(like, label);
@@ -319,10 +300,41 @@ namespace MusicBar
             try
             {
                 bool? state = await Task.Run(() => likes.Read(expected));
-                if (!quitting && rev == likeVersion && !changingLike && state != liked) PaintLike(state);
+                bool reconnect = !state.HasValue && likes.CanReconnect;
+                if (!quitting && rev == likeVersion && !changingLike && !like.IsMouseCaptured &&
+                    (state != liked || reconnect != reconnectLike)) PaintLike(state, reconnect);
             }
             catch (Exception) { if (!quitting && rev == likeVersion) PaintLike(null); }
             finally { checkingLike = false; }
+        }
+
+        private async void ReconnectLike()
+        {
+            if (!reconnectLike || changingLike || sending || quitting || !current.Available) return;
+            var expected = current;
+            int rev = ++likeVersion;
+            changingLike = true;
+            like.IsEnabled = false;
+            bool? confirmed = null;
+            try
+            {
+                var now = await Task.Run(() => media.ReadAsync());
+                if (quitting || rev != likeVersion || !SameSelection(expected, now)) return;
+                confirmed = await Task.Run(() => likes.Reconnect(expected, () => rev == likeVersion));
+                if (!quitting && rev == likeVersion)
+                    Feedback(confirmed.HasValue ? "Связь восстановлена. Лайк не менялся." :
+                        "Откройте Яндекс Музыку один раз и дождитесь сердечка.");
+            }
+            catch (Exception) { if (rev == likeVersion) Feedback("Откройте Яндекс Музыку один раз и дождитесь сердечка."); }
+            finally
+            {
+                changingLike = false;
+                if (!quitting)
+                {
+                    PaintLike(rev == likeVersion ? confirmed : null);
+                    Poll();
+                }
+            }
         }
 
         private async void ChangeLike()
@@ -345,7 +357,7 @@ namespace MusicBar
                 var now = await Task.Run(() => media.ReadAsync());
                 if (!SameSelection(now, expected) || rev != likeVersion || quitting) return;
                 bool sent = await Task.Run(() => likes.TrySet(expected, desired,
-                    () => rev == likeVersion && watch.ElapsedMilliseconds < 1400));
+                    () => rev == likeVersion && watch.ElapsedMilliseconds < 3000));
                 if (rev != likeVersion || quitting) return;
                 if (!sent) { Feedback("Не удалось проверить трек. Попробуйте ещё раз"); return; }
                 // Retry only reads. A second press would undo the user's choice.
@@ -491,44 +503,18 @@ namespace MusicBar
             catch (Exception) { Feedback("Не удалось открыть Яндекс Музыку"); }
         }
 
-        private const string StartupKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-        private const string StartupName = "MusicBar.Yandex";
-        private static string LaunchCommand { get { return "\"" + Assembly.GetExecutingAssembly().Location + "\""; } }
-
-        private static bool StartsWithWindows()
-        {
-            try
-            {
-                using (var key = Registry.CurrentUser.OpenSubKey(StartupKey))
-                    return key != null && String.Equals(key.GetValue(StartupName) as string, LaunchCommand, StringComparison.OrdinalIgnoreCase);
-            }
-            catch (Exception) { return false; }
-        }
-
-        private void BuildMenu()
+        private void BuildMenu(Action settings, Action hide)
         {
             var open = new MenuItem { Header = "Открыть Яндекс Музыку" };
             open.Click += delegate { OpenPlayer(); };
-            var startup = new MenuItem { Header = "Запускать вместе с Windows", IsCheckable = true };
-            menu.Opened += delegate { startup.IsChecked = StartsWithWindows(); };
-            startup.Click += delegate
-            {
-                try
-                {
-                    using (var key = Registry.CurrentUser.CreateSubKey(StartupKey))
-                    {
-                        if (startup.IsChecked) key.SetValue(StartupName, LaunchCommand);
-                        else if (StartsWithWindows()) key.DeleteValue(StartupName, false);
-                    }
-                }
-                catch (Exception) { Feedback("Не удалось изменить автозапуск"); }
-            };
-            var exit = new MenuItem { Header = "Закрыть виджет" };
-            exit.Click += delegate { Window.Close(); };
+            var configure = new MenuItem { Header = "Настройки MusicBar" };
+            configure.Click += delegate { settings(); };
+            var disable = new MenuItem { Header = "Скрыть виджет" };
+            disable.Click += delegate { hide(); };
             menu.Items.Add(open);
-            menu.Items.Add(startup);
+            menu.Items.Add(configure);
             menu.Items.Add(new Separator());
-            menu.Items.Add(exit);
+            menu.Items.Add(disable);
             Window.ContextMenu = menu;
         }
 

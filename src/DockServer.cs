@@ -24,6 +24,9 @@ namespace MusicBar
         private readonly object commandLock = new object(), stateLock = new object();
         private readonly object layoutLock = new object();
         private readonly string layoutFile;
+        private readonly string dashboardFile;
+        // Committed layouts are never modified in place.
+        private volatile DashboardLayout dashboard;
         // CPU, GPU, temperature, RAM, VRAM, player, cover, controls, like, volume, clock.
         internal const int AllWidgets = 2047;
         private volatile int layout = AllWidgets;
@@ -38,6 +41,8 @@ namespace MusicBar
         private bool? liked;
         private int volume = -1;
         private int revision;
+        internal MediaBridge Media {get{return media;}}
+        internal LikeBridge Likes {get{return likes;}}
         internal int Port {get; private set;}
         internal string Key {get; private set;}
         internal string Url { get {return "http://127.0.0.1:" + Port + "/#" + Key;} }
@@ -53,6 +58,17 @@ namespace MusicBar
             }
             if(!String.IsNullOrEmpty(layoutDirectory)) {
                 layoutFile=Path.Combine(layoutDirectory,"dock-layout.txt");
+                dashboardFile=Path.Combine(layoutDirectory,"pages.json");
+                try {
+                    var savedPages=new FileInfo(dashboardFile);
+                    if(savedPages.Exists && savedPages.Length<=DashboardLayout.MaxBytes){
+                        var value=DashboardLayout.Parse(File.ReadAllBytes(dashboardFile));
+                        if(value!=null && value.revision>0)dashboard=value;
+                    }
+                }
+                catch(IOException) {}
+                catch(UnauthorizedAccessException) {}
+                catch(System.Security.SecurityException) {}
                 try {
                     int saved;
                     var file=new FileInfo(layoutFile);
@@ -90,6 +106,43 @@ namespace MusicBar
         {
             // At least one metric or the player must remain visible.
             return mask>=0 && mask<=AllWidgets && (mask & 63)!=0;
+        }
+
+        internal DashboardLayout GetDashboard()
+        {
+            var value=dashboard;
+            return value==null?DashboardLayout.Defaults():value.Copy();
+        }
+
+        internal int SaveDashboard(DashboardLayout draft)
+        {
+            if(draft==null || !draft.Valid())return -2;
+            lock(layoutLock) {
+                if(closed || dashboardFile==null)return 0;
+                if(draft.revision!=(dashboard==null?0:dashboard.revision))return -1;
+                if(draft.revision==Int32.MaxValue)return 0;
+                var saved=draft.Copy();
+                ++saved.revision;
+                foreach(var pageInfo in saved.pages)pageInfo.name=pageInfo.name.Trim();
+                string dir=Path.GetDirectoryName(dashboardFile);
+                string temp=Path.Combine(dir,Path.GetRandomFileName());
+                try {
+                    var bytes=DashboardLayout.Utf8.GetBytes(new JavaScriptSerializer().Serialize(saved));
+                    if(bytes.Length>DashboardLayout.MaxBytes)return -2;
+                    Directory.CreateDirectory(dir);
+                    try {
+                        File.WriteAllBytes(temp,bytes);
+                        if(File.Exists(dashboardFile))File.Replace(temp,dashboardFile,null);
+                        else File.Move(temp,dashboardFile);
+                    }
+                    finally { if(File.Exists(temp))File.Delete(temp); }
+                    dashboard=saved;
+                    return saved.revision;
+                }
+                catch(IOException) {return 0;}
+                catch(UnauthorizedAccessException) {return 0;}
+                catch(System.Security.SecurityException) {return 0;}
+            }
         }
 
         private static bool ParseLayout(string text, out int mask)
@@ -186,9 +239,10 @@ namespace MusicBar
             lock(stateLock)
             {
                 var s=current;
-                snapshot=new { layout=Layout, points=samples.ToArray(), title=s.Title, artist=s.Artist, available=s.Available,
+                snapshot=new { layout=Layout, dashboard=dashboard, points=samples.ToArray(), title=s.Title, artist=s.Artist, available=s.Available,
                     playing=s.Playing, prev=s.CanPrevious, next=s.CanNext, toggle=s.CanToggle,
-                    track=version, art=s.Cover==null ? 0 : artwork, liked=liked, volume=volume };
+                    track=version, art=s.Cover==null ? 0 : artwork, liked=liked, volume=volume,
+                    canReconnectLike=s.Available && !liked.HasValue && likes.CanReconnect };
             }
             return Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(snapshot));
         }
@@ -216,7 +270,8 @@ namespace MusicBar
                 }
                 if (!expected.Available) return false;
                 bool isLike=action=="like" || action=="unlike";
-                if (!isLike && action!="previous" && action!="next" && action!="toggle") return false;
+                bool reconnect=action=="reconnect-like";
+                if (!isLike && !reconnect && action!="previous" && action!="next" && action!="toggle") return false;
                 if(isLike)
                 {
                     if(!previous.HasValue) return false;
@@ -225,10 +280,22 @@ namespace MusicBar
                 }
                 var now=media.ReadAsync().GetAwaiter().GetResult();
                 if (closed || !Same(now,expected) || watch.ElapsedMilliseconds>1500) return false;
+                if (reconnect)
+                {
+                    if (previous.HasValue || !likes.CanReconnect) return false;
+                    var result=likes.Reconnect(expected,() => !closed && watch.ElapsedMilliseconds<3900);
+                    if (!result.HasValue || closed || !Same(expected,media.ReadAsync().GetAwaiter().GetResult())) return false;
+                    lock(stateLock) {
+                        if (!Same(current,expected) || target!=version.ToString(CultureInfo.InvariantCulture)) return false;
+                        ++revision;
+                        liked=result;
+                    }
+                    return true;
+                }
                 if (isLike)
                 {
                     bool desired=action=="like";
-                    bool sent=likes.TrySet(expected,desired,() => !closed && watch.ElapsedMilliseconds<1800);
+                    bool sent=likes.TrySet(expected,desired,() => !closed && watch.ElapsedMilliseconds<3000);
                     if(!sent) return false;
                     lock(stateLock) {++revision; liked=null;}
                     foreach (int delay in new[]{190,310,550})
@@ -266,25 +333,29 @@ namespace MusicBar
             }
         }
 
-        // One small HTTP request per connection. Only serve our fixed resources;
-        // command requests have no body, and no path reaches the file system.
+        // One request per connection. Only /pages accepts a bounded JSON body.
         private void Serve(TcpClient client)
         {
             client.ReceiveTimeout=2800; client.SendTimeout=3500;
             using(var stream=client.GetStream())
             {
-                byte[] header=new byte[12288]; int count=0;
+                byte[] header=new byte[12288]; int count=0, end=0;
                 var time=Stopwatch.StartNew();
                 while (count<header.Length && time.ElapsedMilliseconds<3500)
                 {
                     int got=stream.Read(header,count,header.Length-count);
                     if (got==0) return;
+                    int start=Math.Max(0,count-3);
                     count+=got;
-                    if (count>=4 && header[count-4]==13 && header[count-3]==10 &&
-                        header[count-2]==13 && header[count-1]==10)break;
+                    for(int i=start;i<=count-4;++i){
+                        if(header[i]==13 && header[i+1]==10 && header[i+2]==13 && header[i+3]==10){
+                            end=i+4; break;
+                        }
+                    }
+                    if(end!=0)break;
                 }
-                string text=Encoding.ASCII.GetString(header,0,count);
-                if(!text.EndsWith("\r\n\r\n",StringComparison.Ordinal)) return;
+                if(end==0)return;
+                string text=Encoding.ASCII.GetString(header,0,end);
                 string[] lines=text.Split(new[]{"\r\n"},StringSplitOptions.None);
                 var req=lines[0].Split(' ');
                 if(req.Length!=3 || req[2]!="HTTP/1.1")return;
@@ -296,15 +367,45 @@ namespace MusicBar
                     fields.Add(name,lines[i].Substring(sep+1).Trim());
                 }
                 string host, origin, auth, track, size;
+                bool pages=req[0]=="POST" && req[1]=="/pages";
+                int length=0;
                 if (!fields.TryGetValue("Host",out host) || host!="127.0.0.1:"+Port ||
                     (fields.TryGetValue("Origin",out origin) && origin!="http://"+host) ||
                     fields.ContainsKey("Transfer-Encoding") ||
-                    (fields.TryGetValue("Content-Length",out size) && size!="0"))
+                    (fields.TryGetValue("Content-Length",out size) &&
+                        !Int32.TryParse(size,NumberStyles.None,CultureInfo.InvariantCulture,out length)) ||
+                    length>DashboardLayout.MaxBytes || count-end>length)
                 {Reply(stream,"403 Forbidden");return;}
+                // Headers and body can come in separate TCP packets. Consume
+                // only the bounded bytes before replying, even on a rejected
+                // POST, or Windows can reset the socket before sending the error.
+                byte[] body=null;
+                if(length>0){
+                    body=new byte[length];
+                    int offset=count-end;
+                    Buffer.BlockCopy(header,end,body,0,offset);
+                    while(offset<length){
+                        if(time.ElapsedMilliseconds>3500)return;
+                        int got=stream.Read(body,offset,length-offset);
+                        if(got==0)return;
+                        offset+=got;
+                    }
+                    if(!pages){Reply(stream,"403 Forbidden");return;}
+                }
                 string path=req[1];
                 if(req[0]=="GET" && path=="/"){Reply(stream,"200 OK","text/html; charset=utf-8",page);return;}
                 if (!fields.TryGetValue("X-Dock-Key",out auth) || auth!=Key || closed)
                 {Reply(stream,"403 Forbidden");return;}
+                if(pages){
+                    string mime;
+                    if(length<2 || !fields.TryGetValue("Content-Type",out mime) ||
+                        !mime.Split(';')[0].Trim().Equals("application/json",StringComparison.OrdinalIgnoreCase))
+                    {Reply(stream,"400 Bad Request");return;}
+                    int result=SaveDashboard(DashboardLayout.Parse(body));
+                    if(result>0)Reply(stream,"200 OK","text/plain",Encoding.ASCII.GetBytes(result.ToString(CultureInfo.InvariantCulture)));
+                    else Reply(stream,result==-2?"400 Bad Request":result==-1?"409 Conflict":"500 Internal Server Error");
+                    return;
+                }
                 if(req[0]=="GET" && path=="/state"){
                     bool first=!HasClient;
                     lastClient=Environment.TickCount;

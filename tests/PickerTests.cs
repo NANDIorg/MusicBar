@@ -92,10 +92,137 @@ namespace MusicBar
             Expect(Events().Length==0,"watching never opens a browser or modifies mappings");
         }
 
+        static void TestWake(DockUsb usb, UsbDevice a, UsbDevice b, UsbDevice no, UsbDevice off)
+        {
+            Clear();
+            Set("wake","ok");
+            Set("guard","hidden");
+            usb.Wake(null);usb.Wake(no);usb.Wake(off);
+            usb.Wake(new UsbDevice(b.Id,b.Serial,b.Model,"device",b.Stamp+1));
+            usb.Wake(new UsbDevice(b.Id,"WRONG_PHONE",b.Model,"device",b.Stamp));
+            usb.Wake(new UsbDevice("27x",b.Serial,b.Model,"device",b.Stamp));
+            usb.Connect(no,port,key,true);usb.Connect(off,port,key,true);
+            usb.Connect(a,port,"bad",true);
+            Expect(Events().Length==0,"missing, offline, unauthorized, stale or invalid selection cannot wake a phone");
+            string status=usb.Wake(b);
+            Expect(Events().SequenceEqual(new[]{"wake 27"}) && !status.Contains(key) &&
+                File.ReadAllLines("calls.txt").All(s=>s=="devices -l"||s=="-t 27 shell input keyevent KEYCODE_WAKEUP"||
+                    s=="-t 27 shell dumpsys window policy"),
+                "wake targets only the selected USB transport without launching or toggling power");
+            foreach(var guard in new[]{"secure","ambiguous","missing","partial","conflict","unknown","error"})
+            {
+                Clear();
+                Set("guard",guard);
+                status=usb.Wake(a);
+                Expect(Events().SequenceEqual(new[]{"wake 5"}) && status.Contains("разблокируйте") &&
+                    !status.Contains("DO_NOT_LOG"),"wake only for "+guard+" keyguard state");
+            }
+            foreach(var guard in new[]{"refused","stays"})
+            {
+                Clear();
+                Set("guard",guard);
+                status=usb.Wake(a);
+                Expect(Events().SequenceEqual(new[]{"wake 5","dismiss 5"}) && status.Contains("разблокируйте"),
+                    "dismiss not assumed successful when "+guard);
+            }
+            Clear();
+            Set("guard","swipe");
+            status=usb.Wake(a);
+            Expect(Events().SequenceEqual(new[]{"wake 5","dismiss 5"}) && status.Contains("готов") &&
+                File.ReadAllLines("calls.txt").Count(s=>s=="-t 5 shell dumpsys window policy")==2,
+                "successful A55 wake confirms keyguard actually disappeared");
+            Clear();
+            Set("guard","replacement");
+            usb.Wake(a);
+            Expect(Events().SequenceEqual(new[]{"wake 5"}),"phone replaced after keyguard check is never dismissed");
+            Devices(first,second,third,pending,offline,emulator,network,mdns);
+            Set("guard","swipe");
+            Clear();
+            usb.Connect(a,port,key,true);
+            Expect(Events().SequenceEqual(new[]{"create 5","wake 5","dismiss 5","open 5"}),"A55 wakes before browser launch");
+            Clear();
+            Set("guard","secure");
+            usb.Connect(a,port,key,true);
+            Expect(Events().SequenceEqual(new[]{"wake 5","open 5"}),"secure keyguard left alone when sending panel link");
+            Clear();
+            Set("wake","unsupported");
+            status=usb.Connect(a,port,key,true);
+            Expect(Events().SequenceEqual(new[]{"wake 5","open 5"}) && status.Contains("вручную"),
+                "unsupported wake still opens the panel on the selected device");
+            Clear();
+            Set("wake","denied");
+            status=usb.Connect(a,port,key,true);
+            Expect(Events().SequenceEqual(new[]{"wake 5","open 5"}) && status.Contains("вручную"),
+                "wake permission failure with zero exit code still launches the browser");
+            Clear();
+            Set("wake","replaced");
+            usb.Connect(a,port,key,true);
+            Expect(Events().SequenceEqual(new[]{"wake 5"}),"replacement during wake does not receive session URL or cleanup");
+            Set("rules-5",foreign);
+            Devices(first,second,third,pending,offline,emulator,network,mdns);
+            Set("wake","ok");
+            Clear();
+        }
+
+        static void TestAndroidApp(DockUsb usb, UsbDevice a, UsbDevice b)
+        {
+            Clear();
+            Set("app-5","installed");
+            Set("guard","swipe");
+            string status=usb.Connect(a,port,key,true);
+            Expect(Events().SequenceEqual(new[]{"create 5","wake 5","dismiss 5","app 5"}) &&
+                Read("calls").Contains("-t 5 shell pm path --user current org.nandiorg.musicbar") &&
+                !status.Contains(key) && status.Contains("MusicBar") && !status.Contains("браузер"),
+                "selected A55 opens the installed app via stdin after wake and swipe-only dismissal");
+            Clear();
+            Set("app-5","running");
+            status=usb.Connect(a,port,key);
+            Expect(Events().SequenceEqual(new[]{"app 5"}) && status.Contains("MusicBar") && !status.Contains(key),
+                "delivery to the running app reuses the tunnel without also launching the browser");
+            Clear();
+            status=usb.Connect(b,port,key);
+            Expect(Events().SequenceEqual(new[]{"remove 5","create 27","open 27"}) &&
+                Read("calls").Contains("-t 27 shell pm path --user current org.nandiorg.musicbar") &&
+                status.Contains("браузер") && !status.Contains(key),
+                "app presence is checked on each selected phone");
+            usb.Disconnect();
+            foreach(var mode in new[]{"unsupported","unknown","missing-activity","denied","failed"})
+            {
+                Clear();
+                Set("app-5",mode);
+                status=usb.Connect(a,port,key);
+                var expected=mode=="unsupported"||mode=="unknown" ? new[]{"create 5","open 5"} :
+                    new[]{"create 5","app 5","open 5"};
+                Expect(Events().SequenceEqual(expected) && status.Contains("браузер") && !status.Contains(key),
+                    "browser fallback with private session key on "+mode);
+                usb.Disconnect();
+            }
+            Clear();
+            Set("badbrowser","on");
+            status=usb.Connect(a,port,key);
+            Expect(Events().SequenceEqual(new[]{"create 5","app 5","failed 5","remove 5"}) &&
+                Read("rules-5")==foreign && !status.Contains(key),"both launches failed, remove only our new reverse");
+            Set("badbrowser","off");
+            foreach(var mode in new[]{"replace-probe","replace-launch"})
+            {
+                Clear();
+                Set("app-5",mode);
+                status=usb.Connect(a,port,key);
+                var expected=mode=="replace-probe" ? new[]{"create 5"} : new[]{"create 5","app 5"};
+                Expect(Events().SequenceEqual(expected) && status.Contains("отключён") && !status.Contains(key),
+                    "replacement receives neither session key nor cleanup on "+mode);
+                Set("rules-5",foreign);
+                Devices(first,second,third,pending,offline,emulator,network,mdns);
+            }
+            Set("app-5","absent");
+            Clear();
+        }
+
         static void Run()
         {
             Set("invalid","");Clear();
             Set("rules-5",foreign);Set("rules-27",foreign);Set("rules-50",foreign);
+            Set("app-5","absent");Set("app-27","absent");Set("app-50","absent");
             Set("badbrowser","off");
             var usb=new DockUsb(mock);
             Devices();
@@ -111,6 +238,8 @@ namespace MusicBar
             var no=all.Single(d=>d.Id=="68");var off=all.Single(d=>d.Id=="87");
             Expect(!no.Ready && !off.Ready && no.State=="unauthorized" && off.State=="offline","unauthorized/offline visible but unavailable");
             Watch(b);
+            TestWake(usb,a,b,no,off);
+            TestAndroidApp(usb,a,b);
             usb.Connect(b,port,"bad");
             usb.Connect(b,65536,key);
             Expect(Events().Length==0,"invalid port or key never opens a channel");

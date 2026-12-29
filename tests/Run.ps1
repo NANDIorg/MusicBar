@@ -12,6 +12,10 @@ try {
     & (Join-Path $bin 'PickerTests.exe')
     if ($LASTEXITCODE -ne 0) { throw 'Phone picker test failed' }
     $fw = Split-Path -Parent $compiler
+    & $compiler /nologo /target:exe /platform:x64 /codepage:65001 "/r:$fw\Accessibility.dll" "/r:$fw\System.Windows.Forms.dll" "/r:$fw\System.Drawing.dll" '/out:test-bin\LikeTests.exe' 'LikeTests.cs' '..\src\LikeBridge.cs'
+    if ($LASTEXITCODE -ne 0) { throw 'Like test compilation failed' }
+    & (Join-Path $bin 'LikeTests.exe')
+    if ($LASTEXITCODE -ne 0) { throw 'Like tests failed' }
     & $compiler /nologo /target:exe /platform:x64 /codepage:65001 "/r:$fw\System.Drawing.dll" "/r:$fw\WPF\WindowsBase.dll" "/r:$fw\WPF\UIAutomationClient.dll" "/r:$fw\WPF\UIAutomationTypes.dll" '/out:test-bin\PlacementTests.exe' 'PlacementTests.cs' '..\src\Placement.cs'
     if ($LASTEXITCODE -ne 0) { throw 'Placement test compilation failed' }
     & (Join-Path $bin 'PlacementTests.exe')

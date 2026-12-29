@@ -40,8 +40,8 @@ namespace MusicBar
         }
     }
 
-    // The watcher only reads the list. Connect and Disconnect run serially,
-    // exclusively in response to actions in the desktop app.
+    // The watcher only reads the list. The desktop app serializes Wake,
+    // Connect and Disconnect for the selected USB transport.
     internal sealed class DockUsb
     {
         private readonly string adb;
@@ -58,6 +58,7 @@ namespace MusicBar
         private volatile bool stopping;
         private const string Missing = "Не найден adb.exe в Android SDK. Проверьте установку Platform-Tools.";
         private const string Changed = "Телефон отключён или подключён заново. Выберите его в списке ещё раз.";
+        private const string PanelPackage = "org.nandiorg.musicbar";
 
         private sealed class Reply
         {
@@ -79,13 +80,33 @@ namespace MusicBar
             return start;
         }
 
+        // Keep only the two keyguard flags. Never persist or return a policy dump.
+        private static async Task<string> ReadKeyguard(StreamReader stream)
+        {
+            bool secure = false, noPassword = false, showing = false, hidden = false, error = false;
+            string line;
+            while ((line = await stream.ReadLineAsync().ConfigureAwait(false)) != null)
+            {
+                line = line.Trim();
+                if (line.Contains("secure=true")) secure = true;
+                if (line == "secure=false") noPassword = true;
+                if (line == "showing=true") showing = true;
+                if (line == "showing=false") hidden = true;
+                if (line.Contains("Exception") || line.Contains("Error:") || line.Contains("Permission Denial"))
+                    error = true;
+            }
+            if (error || showing == hidden) return "";
+            if (hidden) return "hidden";
+            return noPassword && !secure ? "swipe" : "";
+        }
+
         // The dashboard URL contains the session key. Send it through stdin so
         // it does not appear on the Windows process command line or in the UI.
-        private Reply Run(string arguments, string input = null)
+        private Reply Run(string arguments, string input = null, bool keyguard = false)
         {
             using (var p = Process.Start(Command(arguments)))
             {
-                var stdout = p.StandardOutput.ReadToEndAsync();
+                var stdout = keyguard ? ReadKeyguard(p.StandardOutput) : p.StandardOutput.ReadToEndAsync();
                 var stderr = p.StandardError.ReadToEndAsync();
                 try
                 {
@@ -312,7 +333,85 @@ namespace MusicBar
                 Devices().Exists(d => d.Ready && d.Same(device));
         }
 
-        internal string Connect(UsbDevice device, int port, string key)
+        private enum WakeResult { Failed, Changed, Sent, Open }
+
+        private static bool CommandSucceeded(Reply result)
+        {
+            return result.Ok && !Regex.IsMatch(result.Text + " " + result.Error,
+                @"(?i)error:|exception|permission denied|not allowed|not found");
+        }
+
+        // Call immediately after Available has matched ID, serial, state and
+        // server lifetime. WAKEUP never switches an already lit screen off.
+        private WakeResult SendWake(UsbDevice device)
+        {
+            if (device.Stamp == 0 || String.IsNullOrWhiteSpace(device.Serial) ||
+                device.Serial == "(no serial number)" || ServerStamp() != device.Stamp) return WakeResult.Changed;
+            string shell = "-t " + device.Id + " shell ";
+            bool sent = false;
+            try
+            {
+                sent = CommandSucceeded(Run(shell + "input keyevent KEYCODE_WAKEUP"));
+                if (!sent) return WakeResult.Failed;
+                Thread.Sleep(500);
+                if (!Available(device)) return WakeResult.Changed;
+                var guard = Run(shell + "dumpsys window policy", keyguard:true);
+                if (!guard.Ok || guard.Error.Length > 0) return WakeResult.Sent;
+                if (guard.Text == "hidden") return WakeResult.Open;
+                // Only request Android's standard dismissal for a confirmed
+                // swipe-only screen. Unknown or secure locks are left alone.
+                if (guard.Text != "swipe") return WakeResult.Sent;
+                if (!Available(device)) return WakeResult.Changed;
+                if (!CommandSucceeded(Run(shell + "wm dismiss-keyguard"))) return WakeResult.Sent;
+                Thread.Sleep(350);
+                if (!Available(device)) return WakeResult.Changed;
+                var after = Run(shell + "dumpsys window policy", keyguard:true);
+                return after.Ok && after.Error.Length == 0 && after.Text == "hidden"
+                    ? WakeResult.Open : WakeResult.Sent;
+            }
+            catch (Exception) { return sent ? WakeResult.Sent : WakeResult.Failed; }
+        }
+
+        internal string Wake(UsbDevice device)
+        {
+            if (!File.Exists(adb)) return Missing;
+            if (device != null && device.Waiting) return "Подтвердите отладку по USB на телефоне.";
+            try
+            {
+                if (!Available(device)) return Changed;
+                switch (SendWake(device))
+                {
+                    case WakeResult.Changed: return Changed;
+                    case WakeResult.Open: return "Экран включён. Телефон готов.";
+                    case WakeResult.Sent: return "Команда отправлена. Если экран заблокирован, разблокируйте телефон.";
+                    default: return "Не удалось включить экран. Нажмите боковую кнопку телефона.";
+                }
+            }
+            catch (Exception) { return "ADB не ответил. Проверьте подключение и повторите."; }
+        }
+
+        private bool AppInstalled(string target)
+        {
+            try
+            {
+                var paths = Run(target + "shell pm path --user current " + PanelPackage);
+                return CommandSucceeded(paths) && Regex.IsMatch(paths.Text, @"(?m)^package:/");
+            }
+            catch (Exception) { return false; }
+        }
+
+        private bool LaunchPanel(string target, string url, bool app)
+        {
+            string destination = app ? "-n " + PanelPackage + "/.MainActivity" : "-c android.intent.category.BROWSABLE";
+            // am may print the full intent. Keep its output private and check
+            // both streams, including Android errors reported with exit code 0.
+            var open = Run(target + "shell -T sh",
+                "exec am start -a android.intent.action.VIEW " + destination + " -d '" + url + "'");
+            return CommandSucceeded(open) && !Regex.IsMatch(open.Text + " " + open.Error,
+                @"(?i)error type|unable to resolve|permission denial|does not exist|not exported|unknown command|unknown option|unsupported");
+        }
+
+        internal string Connect(UsbDevice device, int port, string key, bool wake = false)
         {
             if (port < 1 || port > 65535 || key == null || !Regex.IsMatch(key, @"\A[0-9A-Fa-f]{48}\z"))
                 return "Перезапустите панель и повторите подключение.";
@@ -320,7 +419,7 @@ namespace MusicBar
             bool created = false;
             try
             {
-                if (!Available(device)) return Changed;
+                if (!Available(device) || device.Stamp == 0) return Changed;
                 string target = "-t " + device.Id + " ";
                 var state = Run(target+"get-state");
                 if (!state.Ok || state.Text != "device") return Failure(state);
@@ -348,16 +447,31 @@ namespace MusicBar
                     created = true;
                 }
                 if (!Available(device)) { Disconnect(); return Changed; }
+                var result = wake ? SendWake(device) : WakeResult.Open;
+                // A slow wake command must not send a URL to a replacement phone.
+                if (result == WakeResult.Changed || (wake && !Available(device))) { Disconnect(); return Changed; }
                 // Only decimal digits and the validated hexadecimal token are interpolated.
                 string url = "http://127.0.0.1:" + number + "/#" + key;
-                var open = Run(target + "shell -T sh",
-                    "exec am start -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d '" + url + "'");
-                if (!open.Ok || Regex.IsMatch(open.Text + " " + open.Error, @"(?i)error:|exception|unable to resolve"))
+                bool installed = AppInstalled(target);
+                if (!Available(device)) { Disconnect(); return Changed; }
+                bool inApp = false;
+                if (installed)
+                {
+                    try { inApp = LaunchPanel(target, url, true); }
+                    catch (Exception) { /* Fall back to the browser on unsupported devices. */ }
+                    if (!inApp && !Available(device)) { Disconnect(); return Changed; }
+                }
+                if (!inApp && !LaunchPanel(target, url, false))
                 {
                     if (!reuse) Disconnect();
                     return "Не удалось открыть браузер на телефоне. Разблокируйте экран и повторите.";
                 }
-                return "Ссылка отправлена на " + device.Number + ". Выберите браузер и поверните телефон горизонтально.";
+                string sent = (inApp ? "Ссылка отправлена в приложение MusicBar на " : "Ссылка отправлена на ") + device.Number + ". ";
+                if (result == WakeResult.Failed)
+                    return sent + "Включите экран телефона вручную.";
+                if (result == WakeResult.Sent)
+                    return sent + "Если экран заблокирован, разблокируйте телефон.";
+                return sent + (inApp ? "Настроить виджеты можно в приложении на телефоне." : "Выберите браузер и поверните телефон горизонтально.");
             }
             catch (Exception)
             {

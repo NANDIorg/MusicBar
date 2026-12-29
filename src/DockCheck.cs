@@ -9,13 +9,16 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Automation;
+using System.Windows.Automation.Provider;
 namespace MusicBar {
  internal static class DockCheck {
     static void Check(bool state,string msg) {
        if(!state)throw new Exception(msg);
        Console.WriteLine("OK "+msg);
     }
-    static byte[] Get(DockServer server,string path,bool includeKey=true,int code=200,bool post=false) {
+    static byte[] Get(DockServer server,string path,bool includeKey=true,int code=200,bool post=false,
+        string body=null,string mediaType="application/json") {
         var u = new Uri("http://127.0.0.1:"+server.Port+path);
         var req=(HttpWebRequest)WebRequest.Create(u);
         req.Proxy=null;
@@ -23,6 +26,13 @@ namespace MusicBar {
         if(post){
             req.Method="POST"; req.ContentLength=0;
             if(path.StartsWith("/cmd/"))req.Headers.Add("X-Dock-Track","-1");
+            if(body!=null) {
+                var bytes=Encoding.UTF8.GetBytes(body);
+                req.ServicePoint.Expect100Continue=false;
+                req.ContentType=mediaType;
+                req.ContentLength=bytes.Length;
+                using(var output=req.GetRequestStream())output.Write(bytes,0,bytes.Length);
+            }
         }
         req.Timeout=5000;
         HttpWebResponse resp;
@@ -72,6 +82,162 @@ namespace MusicBar {
                 "corrupt layout falls back to all widgets and can be repaired");
         }
     }
+    static void DashboardCheck(string directory) {
+        string file=Path.Combine(directory,"pages.json");
+        var json=new JavaScriptSerializer();
+        using(var s=new DockServer(directory,false)) {
+            var fresh=s.GetDashboard();
+            Check(fresh.pages.Count==4 && fresh.revision==0 && !File.Exists(file) &&
+                Encoding.UTF8.GetString(Get(s,"/state")).Contains("\"dashboard\":null"),"first connection can import Android pages");
+            fresh.pages[0].name="Первый экран";
+            string input=json.Serialize(fresh);
+            Get(s,"/pages",false,403,true,input);
+            Get(s,"/pages",true,404);
+            Get(s,"/pages",true,400,true,input,"text/html");
+            Get(s,"/cmd/like",true,403,true,input);
+            foreach(var bad in new []{"{}","{","null",input.Replace("player","unknown"),
+                input.Replace("\"cpu\"","\"cpu\",\"cpu\""),input.Replace("Первый экран","   "),
+                input.Replace("\"revision\":0","\"revision\":-2"),input.Replace("\"version\":1","\"version\":\"1\""),
+                input.Replace("\"pages\":","\"active\":0,\"pages\":")})
+                Get(s,"/pages",true,400,true,bad);
+            Check(!File.Exists(file),"malformed input does not save a layout");
+            Check(Encoding.ASCII.GetString(Get(s,"/pages",true,200,true,input))=="1","phone sends full dashboard to desktop");
+            Get(s,"/pages",true,409,true,input);
+            var draft=s.GetDashboard();
+            Check(draft.revision==1 && draft.pages[0].name=="Первый экран","first phone revision");
+            draft.pages[0].widgets.RemoveAt(0);
+            Check(s.GetDashboard().pages[0].widgets.Count==4,"an unsaved edit cannot change the active page");
+            draft.pages.Reverse();
+            Check(s.SaveDashboard(draft)==2 && s.SaveDashboard(draft)==-1,"reject stale desktop edits");
+            draft.pages.Clear();
+            var state=json.Deserialize<Dictionary<string,object>>(Encoding.UTF8.GetString(Get(s,"/state")));
+            var shared=json.Deserialize<DashboardLayout>(json.Serialize(state["dashboard"]));
+            Check(shared.revision==2 && shared.pages[0].widgets[0]=="clock" && shared.pages[3].widgets.Count==3,
+                "phone receives desktop order and widgets");
+            using(File.Open(file,FileMode.Open,FileAccess.Read,FileShare.None)) {
+                Check(s.SaveDashboard(shared)==0 && s.GetDashboard().revision==2,"failed dashboard save is atomic");
+            }
+        }
+        using(var s=new DockServer(directory,false)) {
+            Check(s.GetDashboard().revision==2 && s.GetDashboard().pages[3].name=="Первый экран",
+                "dashboard survives restart");
+            var a=s.GetDashboard();
+            a.pages[0].widgets.Clear();
+            Check(s.SaveDashboard(a)==-2,"require at least one widget");
+            a=s.GetDashboard();
+            while(a.pages.Count<=12)a.pages.Add(a.pages[0]);
+            Check(s.SaveDashboard(a)==-2,"page limit enforced");
+        }
+        File.WriteAllText(file,"broken");
+        using(var s=new DockServer(directory,false))Check(s.GetDashboard().revision==0,"bad file permits a new import");
+        File.Delete(file);
+    }
+    static void OptionsCheck(string directory) {
+        string file=Path.Combine(directory,"desktop.ini");
+        var defaults=new DesktopOptions(directory);
+        Check(defaults.ShowBar && defaults.WakeId=="" && !defaults.OpenPanel && !File.Exists(file),
+            "new installation only shows the player");
+        var phone=new UsbDevice("2","TEST-A","Galaxy A55 5G","device",111);
+        var other=new UsbDevice("3","TEST-B",phone.Model,"device",111);
+        string id=DesktopOptions.PhoneId(phone.Serial);
+        Check(id.Length==64 && id==DesktopOptions.PhoneId("test-a") &&
+            DesktopOptions.PhoneId("unknown")=="" && DesktopOptions.PhoneId("(no serial number)")=="" &&
+            DesktopOptions.PhoneId("")=="","persistent device identity requires a real serial");
+        Check(defaults.Save(false,id,true) && !File.ReadAllText(file).Contains(phone.Serial),
+            "only a digest is stored for the selected phone");
+        var restored=new DesktopOptions(directory);
+        Check(!restored.ShowBar && restored.WakeId==id && restored.OpenPanel,"desktop switches survive restart");
+        var start=new StartupPhone(restored);
+        Check(start.Take(new List<UsbDevice>{other})==null &&
+            start.Take(new List<UsbDevice>{new UsbDevice("1",phone.Serial,phone.Model,"unauthorized",12)})==null &&
+            start.Take(new List<UsbDevice>{new UsbDevice("1",phone.Serial,phone.Model,"device",0)})==null &&
+            start.Take(new List<UsbDevice>{phone,phone})==null,"skip wrong, untrusted, stale or ambiguous phones");
+        Check(start.Take(new List<UsbDevice>{other,phone})==phone &&
+            start.Take(new List<UsbDevice>{phone})==null,"wake the saved USB phone exactly once");
+        var canceled=new StartupPhone(restored);
+        canceled.Cancel();
+        Check(canceled.Take(new List<UsbDevice>{phone})==null,"manual activation cancels automatic wake");
+        Check(new StartupPhone(restored,0).Take(new List<UsbDevice>{phone})==null,
+            "a later cable connection cannot unlock a phone");
+        Check(!restored.Save(true,"bad",true) && restored.WakeId==id,"bad identity cannot replace saved phone");
+        Check(restored.Save(false,"",true) && !new DesktopOptions(directory).OpenPanel,
+            "forgetting the phone also disables the browser");
+        File.WriteAllText(file,"WakeId=bad\r\nOpenPanel=1");
+        var broken=new DesktopOptions(directory);
+        Check(broken.WakeId=="" && !broken.OpenPanel,"invalid preference cannot wake a phone");
+        File.Delete(file);
+    }
+    static void PageEditorCheck(DockServer server) {
+        var editor=new PageEditor(null,server);
+        var view=(FrameworkElement)editor.Content;
+        var pages=(ListBox)view.FindName("Pages");
+        var list=(ListBox)view.FindName("Widgets");
+        var name=(TextBox)view.FindName("PageName");
+        var palette=(Panel)view.FindName("Palette");
+        Action<Button> click=b=>b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Action<string> press=id=>click((Button)view.FindName(id));
+        Check(pages.Items.Count==4 && list.Items.Count==4 && palette.Children.Count==10,"desktop page editor and widget catalog");
+        Render(editor,"phone-pages.png");
+        press("NewPage");
+        Check(pages.Items.Count==5 && list.Items.Count==0,"start an empty page");
+        name.Text="Тест";
+        click((Button)palette.Children[0]);
+        click((Button)palette.Children[1]);
+        click((Button)palette.Children[1]);
+        Check(list.Items.Count==2,"no duplicate widgets");
+        press("WidgetUp");
+        Check(list.SelectedIndex==0,"move widget up");
+        press("PageUp");
+        Check(pages.SelectedIndex==3 && name.Text=="Тест","move and rename page");
+        press("DeleteWidget");
+        Check(list.Items.Count==1,"remove widget");
+        press("DeletePage");
+        Check(pages.Items.Count==4,"remove page");
+        name.Text="Не сохранять";
+        editor.Close();
+        Check(server.GetDashboard().pages[3].name=="Часы","cancel editor discards draft");
+    }
+    static void DesktopCheck(string directory,DockServer server) {
+        var w=DockApp.CreateWindow();
+        var picker=new PhonePicker(w);
+        var options=new DesktopOptions(directory);
+        string session=server.Url;
+        Check(options.Save(false,"",false),"prepare local desktop settings");
+        using(var controls=new DesktopControls(w,picker,options,server,delegate {})) {
+            Func<string,CheckBox> box=name=>(CheckBox)w.FindName(name);
+            Action<string,bool> click=(name,value)=>{
+                var button=box(name);
+                button.IsChecked=value;
+                button.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+            };
+            Check(!controls.HasBar && !box("WakeSwitch").IsEnabled && !box("PanelSwitch").IsEnabled,
+                "dock works without player or phone");
+            var phone=new UsbDevice("1","TEST-A","Galaxy A55 5G","device",55);
+            var phones=new List<UsbDevice>{phone};
+            picker.ShowDevices(phones,"");
+            Check(box("WakeSwitch").IsEnabled && !box("PanelSwitch").IsEnabled,"choose a USB phone before wake");
+            click("WakeSwitch",true);
+            Check(options.WakeId==DesktopOptions.PhoneId(phone.Serial) && !options.OpenPanel &&
+                box("PanelSwitch").IsEnabled,"automatic browser is opt-in");
+            click("BarSwitch",true);
+            Check(controls.HasBar && new DesktopOptions(directory).ShowBar,"show player while running");
+            box("LoginSwitch").IsChecked=true; // No click, never write the actual Run key in tests.
+            ((TextBlock)w.FindName("Info")).Text="Ожидание подключения   ·   Играет музыка";
+            Render(w,"dock-combined.png");
+            click("BarSwitch",false);
+            Check(!controls.HasBar && !new DesktopOptions(directory).ShowBar && server.Url==session,
+                "hiding the player keeps the dashboard session");
+            click("PanelSwitch",true);
+            Check(new DesktopOptions(directory).OpenPanel,"explicit opening preference survives restart");
+            picker.ShowDevices(new List<UsbDevice>(),"");
+            click("WakeSwitch",false);
+            Check(!box("PanelSwitch").IsEnabled && options.WakeId=="" && !options.OpenPanel,
+                "forget an unplugged phone");
+            click("BarSwitch",true);
+            Check(controls.HasBar && server.Url==session,"player can be shown again without restarting");
+        }
+        w.Close();
+    }
     static void EditorCheck(Window w, DockServer server) {
         new LayoutEditor(w,server);
         Action<string> click=name=>((Button)w.FindName(name)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -107,6 +273,9 @@ namespace MusicBar {
         int width=(int)w.Width-16, height=(int)w.Height-39;
         g.Measure(new Size(width,height));g.Arrange(new Rect(0,0,width,height));g.UpdateLayout();
         var r=new RenderTargetBitmap(width,height,96,96,PixelFormats.Pbgra32);
+        var background=new DrawingVisual();
+        using(var dc=background.RenderOpen())dc.DrawRectangle(w.Background,null,new Rect(0,0,width,height));
+        r.Render(background);
         r.Render(g);
         var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(r));
         using(var f=File.Create(filename))png.Save(f);
@@ -166,15 +335,75 @@ namespace MusicBar {
             Check(got.WaitOne(10000) && problem=="","real adb watcher refreshed");
         } finally {usb.StopWatch();}
     }
+    private sealed class TestHeart : System.Windows.Forms.AccessibleObject, IRawElementProviderSimple, IToggleProvider {
+        internal int presses;
+        internal bool enabled=true;
+        internal string caption="Нравится";
+        internal ToggleState current=ToggleState.Off;
+        public override System.Drawing.Rectangle Bounds { get {return new System.Drawing.Rectangle(-32000,-32000,48,48);} }
+        public override System.Windows.Forms.AccessibleStates State { get {
+            return System.Windows.Forms.AccessibleStates.Offscreen |
+                (presses%2==1 ? System.Windows.Forms.AccessibleStates.Pressed : 0);
+        } }
+        public ProviderOptions ProviderOptions { get {return ProviderOptions.ServerSideProvider;} }
+        public IRawElementProviderSimple HostRawElementProvider { get {return null;} }
+        public object GetPatternProvider(int id) {return id==TogglePattern.Pattern.Id ? this : null;}
+        public object GetPropertyValue(int id) {
+            if(id==AutomationElement.NameProperty.Id)return caption;
+            if(id==AutomationElement.IsEnabledProperty.Id)return enabled;
+            if(id==AutomationElement.ControlTypeProperty.Id)return ControlType.Button.Id;
+            return null;
+        }
+        public ToggleState ToggleState {get {return current;}}
+        public void Toggle() {presses++;current=current==ToggleState.Off?ToggleState.On:ToggleState.Off;}
+    }
+
+    static void BackgroundLikeCheck() {
+        var heart=new TestHeart();
+        Func<IToggleProvider> locate=()=>LikeAction.MatchToggle(heart,heart,()=>heart);
+        Check(locate()!=null && heart.presses==0,"offscreen provider lookup is read-only");
+        heart.current=ToggleState.Indeterminate;
+        Check(locate()==null,"mixed toggle unavailable");
+        heart.current=ToggleState.On;
+        Check(locate()==null,"inconsistent provider and MSAA states blocked");
+        heart.current=ToggleState.Off;
+        heart.enabled=false;
+        Check(locate()==null,"disabled toggle blocked");
+        heart.enabled=true;
+        heart.caption="Не нравится";
+        Check(locate()==null,"wrong button blocked");
+        heart.caption="Нравится";
+        Check(LikeAction.MatchToggle(heart,heart,()=>null)==null,"track changed before toggle");
+        locate().Toggle();
+        Check(locate()!=null && heart.presses==1 && heart.current==ToggleState.On,"one offscreen toggle");
+        locate().Toggle();
+        Check(heart.presses==2 && heart.current==ToggleState.Off,"offscreen unlike");
+        foreach(var type in new[]{typeof(LikeBridge),typeof(LikeAction)}) {
+            foreach(var method in type.GetMethods(System.Reflection.BindingFlags.NonPublic |
+                System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)) {
+                var import=(System.Runtime.InteropServices.DllImportAttribute)Attribute.GetCustomAttribute(
+                    method,typeof(System.Runtime.InteropServices.DllImportAttribute));
+                if(import==null || !import.Value.Equals("user32.dll",StringComparison.OrdinalIgnoreCase))continue;
+                if(!new List<string>{"EnumWindows","IsIconic","IsWindowVisible","GetClassName","GetWindowThreadProcessId"}
+                    .Contains(import.EntryPoint))throw new Exception("Unexpected window API in like code: "+import.EntryPoint);
+            }
+        }
+        Check(true,"like and reconnect only query window state");
+    }
     [STAThread] public static int Main(string[] args){
       string directory=Path.GetFullPath(Path.Combine("test-profile","layout-"+Guid.NewGuid().ToString("N")));
       try{
+        BackgroundLikeCheck();
         LayoutCheck(directory);
+        DashboardCheck(directory);
+        OptionsCheck(directory);
         if(Array.IndexOf(args,"--layout-only")>=0)return 0;
-        var app=new Application();
+        var app=new Application { ShutdownMode=ShutdownMode.OnExplicitShutdown };
         var w=DockApp.CreateWindow();
         PickerCheck(w,Array.IndexOf(args,"--usb")>=0);
         using(var server=new DockServer(directory)){
+            PageEditorCheck(server);
+            DesktopCheck(directory,server);
             EditorCheck(w,server);
             Check(server.Key.Length==48 && server.Port>0,"local session");
             string page=Encoding.UTF8.GetString(Get(server,"/",false));
@@ -206,6 +435,10 @@ namespace MusicBar {
             Console.WriteLine("Music={0} Like status available={1} Volume available={2}",data["available"],data["liked"]!=null,(int)data["volume"]>=0);
             if((int)data["art"]!=0) Check(Get(server,"/cover").Length>24,"album art");
             Get(server,"/cmd/no-action",true,409,true);
+            Get(server,"/cmd/reconnect-like",false,403,true);
+            Get(server,"/cmd/reconnect-like",true,409,true);
+            Check(data.ContainsKey("canReconnectLike") && (!(bool)data["canReconnectLike"] ||
+                ((bool)data["available"] && data["liked"]==null)),"reconnect requires an unavailable heart");
             Check(server.HasClient,"active client indicator");
             if(args.Length>=1 && File.Exists(args[0])){
               var psi=new System.Diagnostics.ProcessStartInfo(args[0],
@@ -230,6 +463,8 @@ namespace MusicBar {
         try {
             if(Directory.Exists(directory)) {
                 File.Delete(Path.Combine(directory,"dock-layout.txt"));
+                File.Delete(Path.Combine(directory,"desktop.ini"));
+                File.Delete(Path.Combine(directory,"pages.json"));
                 Directory.Delete(directory);
             }
         } catch(IOException) {} catch(UnauthorizedAccessException) {}

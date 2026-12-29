@@ -35,7 +35,7 @@ const document={body,hidden:false,getElementById:name=>{assert(id[name],name);re
  querySelector:key=>{assert.equal(key,'.settingsGrid');return grid},
  querySelectorAll:key=>({'#layoutForm input':switches,'.presets button':presets})[key]}
 const requests=[],urls=new Set(),problems=[]
-let nextURL=0,mode='ok',deferState,deferSave,deferCover
+let nextURL=0,mode='ok',deferState,deferSave,deferCover,deferCommand
 let snapshot={layout:2047,points:[{cpu:22,gpu:43,temp:42,ram:8,ramMax:32,vram:4096,vramMax:8192}],artist:'Test',title:'One',available:true,playing:true,prev:true,next:true,toggle:true,liked:true,volume:35,art:0,track:1}
 const response=(n=200,data)=>({ok:n>=200&&n<300,status:n,json:async()=>data,blob:async()=>({mock:true})})
 const wait=()=>new Promise(resolve=>setImmediate(resolve))
@@ -63,7 +63,11 @@ async function fetch(url,request={}){
   snapshot={...snapshot,layout:mask}
   return response(204)
  }
- if(url.startsWith('/cmd/')){assert.equal(request.headers['X-Dock-Track'],String(snapshot.track));return response(204)}
+ if(url.startsWith('/cmd/')){
+  assert.equal(request.headers['X-Dock-Track'],String(snapshot.track))
+  if(deferCommand)return new Promise(r=>deferCommand=r)
+  return response(mode==='error'?409:204)
+ }
  throw Error(url)
 }
 const ctx=vm.createContext({document,window:{addEventListener:events,devicePixelRatio:2},fetch,location:{hash:'#test-key'},sessionStorage:{getItem:k=>m.get(k),setItem:(k,v)=>m.set(k,v)},history:{replaceState:noop},AbortSignal:{timeout:noop},navigator:{},URL:{createObjectURL(){const u='blob:'+(++nextURL);urls.add(u);return u},revokeObjectURL:u=>urls.delete(u)},setInterval:noop,clearTimeout:noop,setTimeout:noop})
@@ -89,6 +93,56 @@ function checkEdits(mask){
  for(const b of presets)assert.equal(b.attrs['aria-pressed'],String(+b.value===mask))
  assert.equal(id.save.disabled,!(mask&63))
  assert.equal(id.layoutHint.classList.contains('error'),!(mask&63))
+}
+async function checkReconnect(){
+ const commands=()=>requests.filter(([url])=>url.startsWith('/cmd/')).map(([url])=>url)
+ const original=snapshot
+ snapshot={...snapshot,layout:2047,available:true,liked:null,art:0,track:42}
+ for(const change of [{},{canReconnectLike:false},{canReconnectLike:'true'},{canReconnectLike:true,available:false}]){
+  ctx.paint({...snapshot,...change})
+  assert(visible('heart')&&id.heart.disabled&&!visible('reconnectLike'))
+  await id.heart.onclick();await id.reconnectLike.onclick()
+ }
+ snapshot={...snapshot,canReconnectLike:true}
+ await ctx.poll();await ctx.poll()
+ assert(!visible('heart')&&visible('reconnectLike')&&!id.reconnectLike.disabled)
+ assert.match(id.reconnectLike.attrs['aria-label'],/Восстановить.*лайка/)
+ ctx.applyLayout(2047-256)
+ assert(!visible('reconnectLike')&&!visible('heart'))
+ await id.reconnectLike.onclick()
+ ctx.applyLayout(2047)
+ await id.heart.onclick()
+ assert.deepEqual(commands(),[],'no reconnection without an explicit press')
+ deferCommand=true
+ const pending=id.reconnectLike.onclick()
+ assert(id.reconnectLike.disabled)
+ assert.equal(id.toast.textContent,'Восстанавливаю связь в фоновом режиме…')
+ assert.equal(requests.at(-1)[1].headers['X-Dock-Track'],'42')
+ await id.reconnectLike.onclick();await id.heart.onclick()
+ assert.deepEqual(commands(),['/cmd/reconnect-like'])
+ snapshot={...snapshot,liked:false}
+ deferCommand(response(204));deferCommand=null;await pending
+ assert.match(id.toast.textContent,/Связь восстановлена.*Лайк не менялся/)
+ assert(visible('heart')&&!id.heart.disabled&&!visible('reconnectLike'))
+ assert.equal(id.heart.attrs['aria-pressed'],'false')
+ await id.reconnectLike.onclick()
+ assert.deepEqual(commands(),['/cmd/reconnect-like'],'reconnect must not like the track')
+ await id.heart.onclick()
+ snapshot={...snapshot,liked:true}
+ await ctx.poll()
+ assert.equal(id.heart.attrs['aria-pressed'],'true')
+ await id.heart.onclick()
+ assert.deepEqual(commands(),['/cmd/reconnect-like','/cmd/like','/cmd/unlike'])
+ snapshot={...snapshot,liked:null}
+ await ctx.poll();mode='offline';await ctx.poll()
+ assert(id.reconnectLike.disabled)
+ await id.reconnectLike.onclick()
+ mode='error';await ctx.poll();await id.reconnectLike.onclick()
+ assert.match(id.toast.textContent,/Откройте Яндекс Музыку на ПК один раз/)
+ assert(visible('reconnectLike')&&!id.reconnectLike.disabled)
+ assert.deepEqual(commands(),['/cmd/reconnect-like','/cmd/like','/cmd/unlike','/cmd/reconnect-like'])
+ mode='ok';snapshot=original;await ctx.poll()
+ console.log('OK explicit reconnect only, correct track, no duplicate clicks, like/unlike, offline and failed reconnect')
 }
 async function main(){
  await wait()
@@ -149,6 +203,7 @@ async function main(){
  mode='offline';await ctx.poll();assert(id.toggle.disabled);assert.equal(id.status.textContent,'Нет связи с ПК')
  mode='ok';await ctx.poll();assert(!id.toggle.disabled)
  console.log('OK stale GET after save, desktop changes, track and status changes, missing metrics, hidden artwork, offline and reconnect')
+ await checkReconnect()
  deferCover=true;ctx.paint({...snapshot,art:99});ctx.paint({...snapshot,layout:1,art:99});deferCover(response(200));deferCover=null
  await wait();assert.equal(urls.size,0);assert(!visible('image'))
  console.log('OK late artwork cannot reappear when hidden')

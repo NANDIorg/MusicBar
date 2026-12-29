@@ -31,7 +31,7 @@ namespace MusicBar
                 open, new Forms.MenuItem("-"), new Forms.MenuItem("Выйти", delegate { Exit(); })
             });
             tray=new Forms.NotifyIcon {
-                Text="MusicBar Dock", Icon=icon ?? SystemIcons.Application, ContextMenu=menu
+                Text="MusicBar", Icon=icon ?? SystemIcons.Application, ContextMenu=menu
             };
             tray.MouseClick+=delegate(object sender, Forms.MouseEventArgs e) {
                 if(e.Button==Forms.MouseButtons.Left) Show();
@@ -61,6 +61,12 @@ namespace MusicBar
         internal void Show()
         {
             if(exiting) return;
+            foreach(Window child in window.OwnedWindows)
+                if(child.IsVisible && child is PageEditor) {
+                    if(child.WindowState==WindowState.Minimized)child.WindowState=WindowState.Normal;
+                    child.Activate();
+                    return;
+                }
             if(window.WindowState==WindowState.Minimized) window.WindowState=WindowState.Normal;
             if(!window.IsVisible) window.Show();
             if(window.ShowActivated) window.Activate();

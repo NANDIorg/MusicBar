@@ -75,11 +75,67 @@ internal class Stub
             Console.WriteLine(path??"unknown");return 0;
         }
         if(cols[1]!="device")return Invalid("Action on unavailable device "+id);
+        if(cmd=="shell input keyevent KEYCODE_WAKEUP")
+        {
+            Note("events","wake "+id);
+            switch(File.ReadAllText("wake.txt"))
+            {
+                case "unsupported": return Error("unsupported command");
+                case "denied":
+                    Console.Error.WriteLine("java.lang.SecurityException: permission denied");
+                    return 0;
+                case "replaced":
+                    File.WriteAllLines("devices.txt",rows.Select(row=>
+                        row==line ? row.Replace(cols[0],"TEST_REPLACEMENT") : row));
+                    break;
+            }
+            return 0;
+        }
+        if(cmd=="shell dumpsys window policy")
+        {
+            string guard=File.ReadAllText("guard.txt");
+            Console.WriteLine("    unused=DO_NOT_LOG");
+            if(guard=="unknown")return 0;
+            Console.WriteLine(guard=="hidden"?"    showing=false":"    showing=true");
+            if(guard=="secure"||guard=="ambiguous")Console.WriteLine("    secure=true");
+            if(guard=="secure"||guard=="missing")return 0;
+            Console.WriteLine(guard=="partial"?"    mLabel=secure=false":"    secure=false");
+            if(guard=="conflict")Console.WriteLine("    showing=false");
+            if(guard=="error")return Error("invalid policy");
+            if(guard=="replacement")
+                File.WriteAllLines("devices.txt",rows.Select(row=>
+                    row==line ? row.Replace(cols[0],"TEST_REPLACEMENT") : row));
+            return 0;
+        }
+        if(cmd=="shell wm dismiss-keyguard")
+        {
+            string guard=File.ReadAllText("guard.txt");
+            Note("events","dismiss "+id);
+            if(guard=="refused")return Error("not allowed");
+            if(guard=="stays")return 0;
+            if(guard!="swipe")return Invalid("Dismiss without confirmed swipe screen");
+            File.WriteAllText("guard.txt","hidden");
+            return 0;
+        }
         if(cmd=="shell -n getprop ro.product.model")
         {
             string model=cols.FirstOrDefault(c=>c.StartsWith("model:"));
             if(model==null)return Error("unknown model");
             Console.WriteLine(model.Substring(6).Replace('_',' ')); return 0;
+        }
+        string packageFile="app-"+id+".txt";
+        string app=File.Exists(packageFile)?File.ReadAllText(packageFile):"absent";
+        if(cmd=="shell pm path --user current org.nandiorg.musicbar")
+        {
+            if(app=="absent")return 1;
+            if(app=="unsupported")return Error("unknown option");
+            if(app=="unknown"){Console.WriteLine("Package manager unavailable");return 0;}
+            if(app=="replace-probe")
+                File.WriteAllLines("devices.txt",rows.Select(row=>
+                    row==line ? row.Replace(cols[0],"TEST_REPLACEMENT") : row));
+            Console.WriteLine("package:/data/app/org.nandiorg.musicbar-abc/base.apk");
+            Console.WriteLine("package:/data/app/org.nandiorg.musicbar-abc/split_config.apk");
+            return 0;
         }
         string rules="rules-"+id+".txt";
         string listing=File.Exists(rules)?File.ReadAllText(rules):"";
@@ -103,9 +159,24 @@ internal class Stub
         if(cmd=="shell -T sh")
         {
             string data=Console.In.ReadToEnd().Trim();
-            if(!data.Contains("am start")||!data.Contains("android.intent.action.VIEW")
-                ||!data.Contains("http://127.0.0.1:55331/#"+key))return Invalid("Incorrect browser intent");
-            if(!listing.Contains(own))return Invalid("Opened browser before reverse "+id);
+            const string start="exec am start -a android.intent.action.VIEW ";
+            string url=" -d 'http://127.0.0.1:55331/#"+key+"'";
+            if(!listing.Contains(own))return Invalid("Opened panel before reverse "+id);
+            if(data==start+"-n org.nandiorg.musicbar/.MainActivity"+url)
+            {
+                if(app=="absent"||app=="unsupported"||app=="unknown")return Invalid("App launch without package "+id);
+                Note("events","app "+id);
+                Console.WriteLine("Starting: Intent "+url);
+                if(app=="replace-launch")
+                    File.WriteAllLines("devices.txt",rows.Select(row=>
+                        row==line ? row.Replace(cols[0],"TEST_REPLACEMENT") : row));
+                if(app=="replace-launch"||app=="missing-activity"){Console.Error.WriteLine("Error type 3");return 0;}
+                if(app=="denied"){Console.WriteLine("Permission Denial: "+url);return 0;}
+                if(app=="failed")return Error("Activity not found");
+                if(app=="running")Console.Error.WriteLine("Warning: Activity not started, intent has been delivered to currently running top-most instance.");
+                return 0;
+            }
+            if(data!=start+"-c android.intent.category.BROWSABLE"+url)return Invalid("Incorrect browser intent");
             if(File.ReadAllText("badbrowser.txt")=="on")
             {
                 Console.Error.WriteLine("Error: unable to resolve intent");
